@@ -77,6 +77,18 @@ Route::middleware(['auth'])->prefix('api')->group(function () {
 // ============================================
 // 🌌 UNIVERSE / DASHBOARD ROUTES
 // ============================================
+
+Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
+
+Route::prefix('galaxy')
+    ->where(['galaxyId' => '[a-z0-9-]+', 'systemId' => '[a-z0-9-]+', 'nodeId' => '[a-z0-9-]+'])
+    ->group(function () {
+        Route::get('/{galaxyId}', [DashboardController::class, 'galaxy'])->name('dashboard.galaxy');
+        Route::get('/{galaxyId}/{systemId}', [DashboardController::class, 'system'])->name('dashboard.system');
+        Route::get('/{galaxyId}/{systemId}/{nodeId}', [DashboardController::class, 'node'])->name('dashboard.node');
+    });
+
+
 Route::middleware(['auth'])->group(function () {
 
 Route::get('/api/light', function (Request $request) {
@@ -85,7 +97,7 @@ Route::get('/api/light', function (Request $request) {
     );
 })->name('api.light');
     
-    // Universe view (shows both galaxies)
+  /*   // Universe view (shows both galaxies)
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
     
     // Galaxy view (shows star systems)
@@ -95,7 +107,7 @@ Route::get('/api/light', function (Request $request) {
     Route::get('/galaxy/{galaxyId}/{systemId}', [DashboardController::class, 'system'])->name('dashboard.system');
     
     // Node view (specific feature page)
-    Route::get('/galaxy/{galaxyId}/{systemId}/{nodeId}', [DashboardController::class, 'node'])->name('dashboard.node');
+    Route::get('/galaxy/{galaxyId}/{systemId}/{nodeId}', [DashboardController::class, 'node'])->name('dashboard.node'); */
 });
 
 // ============================================

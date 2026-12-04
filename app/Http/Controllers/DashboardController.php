@@ -7,9 +7,44 @@ use Illuminate\Support\Facades\Log;
 use Inertia\Inertia;
 use App\Services\TaskService;
 use App\Models\User;
+use App\Services\UniverseAccess;
+use Illuminate\Http\Exceptions\HttpResponseException;
+
 
 class DashboardController extends Controller
 {
+
+/**
+     * Resolve + enforce access for a path. Aborts 404 for unknown paths,
+     * redirects guests to login when the page needs auth, 403s when a logged-in
+     * user lacks the requirement (e.g. not enough Light).
+     *
+     * @return array{canInteract:bool, view:string, interact:string, index:bool}
+     */
+    private function gate(Request $request, string $galaxy, ?string $system = null, ?string $node = null): array
+    {
+        $access = app(UniverseAccess::class);
+        $rules  = $access->resolve($galaxy, $system, $node);
+
+        abort_if($rules === null, 404);
+
+        $user = $request->user();
+
+        if (!$access->meets($user, $rules['view'])) {
+            if ($user === null) {
+                throw new HttpResponseException(redirect()->guest(route('login')));
+            }
+            abort(403);
+        }
+
+        return [
+            'canInteract' => $access->meets($user, $rules['interact']),
+            'view'        => $rules['view'],
+            'interact'    => $rules['interact'],
+            'index'       => ($rules['view'] === 'public') && ($rules['index'] ?? true),
+        ];
+    }
+
 
     private function checkSystemMastery(User $user, string $systemId)
     {
