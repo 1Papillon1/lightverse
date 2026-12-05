@@ -28,9 +28,14 @@ import FloatingNodeGrid from "@/components/visuals/nodes/FloatingNodeGrid";
 import SpiralGalaxy from "@/components/visuals/galaxies/SpiralGalaxy";
 import LightCore from "@/components/visuals/core/LightCore";
 import GalaxyLabelsOverlay from "@/components/ui/GalaxyLabelsOverlay";
+import HologramGroup from "@/components/visuals/effects/HologramGroup";
 
 
-const UniverseScene = observer(({ onSceneSelect, locked = false }) => {
+// onLocked({ label, requires }) is called when the visitor tries to enter a
+// locked galaxy/system/node. The parent (Dashboard) decides how to show it.
+// resetToken: when this number changes, the camera flies back to the default
+// universe overview (same as pressing Escape) and any centered galaxy is cleared.
+const UniverseScene = observer(({ onSceneSelect, onLocked, resetToken = 0, locked = false }) => {
 
   /*
   |--------------------------------------------------------------------------
@@ -49,6 +54,7 @@ const UniverseScene = observer(({ onSceneSelect, locked = false }) => {
     system: pageSystem,
     node: pageNode,
     light,
+    universeAccess,
   } = props;
 
 
@@ -230,6 +236,55 @@ const UniverseScene = observer(({ onSceneSelect, locked = false }) => {
 
   // UI only
   const [hoveredGalaxy, setHoveredGalaxy] = useState(null);
+
+  /*
+  |--------------------------------------------------------------------------
+  | ACCESS LOCKS (from UniverseAccess on the backend, keyed by URL segment)
+  |--------------------------------------------------------------------------
+  | Presentation only. The server still enforces access (redirects to login).
+  */
+
+  const lockOf = (galaxyId, systemId, nodeSegment) => {
+    const g = universeAccess?.[galaxyId];
+    const s = systemId ? g?.systems?.[systemId] : null;
+    const n = nodeSegment ? s?.nodes?.[nodeSegment] : null;
+    const found = n ?? s ?? g;
+    return found?.locked ? found : null;
+  };
+
+  const labelFor = (galaxyId, systemId, nodeSegment) => {
+    const gal = universeConfig.galaxies.find((x) => x.id === galaxyId);
+    const sys = gal?.starSystems?.find((x) => x.id === systemId);
+    const node = sys?.nodes?.find((x) => x.route.split("/").pop() === nodeSegment);
+    return (node ?? sys ?? gal)?.label ?? "this area";
+  };
+
+  // returns true when blocked (and opens the prompt)
+  const openGateIfLocked = (galaxyId, systemId, nodeSegment) => {
+    const lock = lockOf(galaxyId, systemId, nodeSegment);
+    if (!lock) return false;
+    onLocked?.({
+      label: labelFor(galaxyId, systemId, nodeSegment),
+      requires: lock.requires,
+    });
+    return true;
+  };
+
+  const lockHint = (requires) =>
+    requires?.startsWith("light:")
+      ? `Requires ${requires.split(":")[1]} Light`
+      : "Sign in to enter";
+
+  // Labels for the 2D overlay: locked galaxies get a lock + hint
+  const labelGalaxies = universeConfig.galaxies.map((g) =>
+    universeAccess?.[g.id]?.locked
+      ? {
+          ...g,
+          label: `🔒 ${g.label}`,
+          description: lockHint(universeAccess[g.id].requires),
+        }
+      : g
+  );
 
 
   /*
@@ -534,6 +589,18 @@ const UniverseScene = observer(({ onSceneSelect, locked = false }) => {
 
   /*
   |--------------------------------------------------------------------------
+  | EXTERNAL RESET (e.g. "Back to the universe" in the locked prompt)
+  |--------------------------------------------------------------------------
+  */
+
+  useEffect(() => {
+    if (resetToken) returnToUniverseCenter();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resetToken]);
+
+
+  /*
+  |--------------------------------------------------------------------------
   | CENTER GALAXY
   |--------------------------------------------------------------------------
   */
@@ -644,6 +711,8 @@ const UniverseScene = observer(({ onSceneSelect, locked = false }) => {
 
   const enterGalaxy = (galaxyId) => {
 
+    if (openGateIfLocked(galaxyId)) return;
+
     const galaxy = universeConfig.galaxies.find(
       (g) => g.id === galaxyId
     );
@@ -712,6 +781,8 @@ const UniverseScene = observer(({ onSceneSelect, locked = false }) => {
 
   const fastZoomIntoGalaxy = (galaxyId) => {
 
+    if (openGateIfLocked(galaxyId)) return;
+
     const galaxy = universeConfig.galaxies.find(
       (g) => g.id === galaxyId
     );
@@ -747,6 +818,8 @@ const UniverseScene = observer(({ onSceneSelect, locked = false }) => {
   const zoomIntoSystem = (
     systemId
   ) => {
+
+    if (openGateIfLocked(activeGalaxy?.id, systemId)) return;
 
     const galaxy = universeConfig.galaxies.find(
       (g) =>
@@ -1070,6 +1143,10 @@ const UniverseScene = observer(({ onSceneSelect, locked = false }) => {
             {universeConfig.galaxies.map(
               (galaxy) => (
 
+                <HologramGroup
+                  key={galaxy.id}
+                  active={!!universeAccess?.[galaxy.id]?.locked}
+                >
                 <SpiralGalaxy
 
                   key={galaxy.id}
@@ -1135,6 +1212,7 @@ const UniverseScene = observer(({ onSceneSelect, locked = false }) => {
                   }}
 
                 />
+                </HologramGroup>
 
               )
             )}
@@ -1214,6 +1292,17 @@ const UniverseScene = observer(({ onSceneSelect, locked = false }) => {
                     }
 
 
+                    if (
+                      openGateIfLocked(
+                        activeGalaxy?.id,
+                        activeSystem.id,
+                        node.route.split("/").pop()
+                      )
+                    ) {
+                      return;
+                    }
+
+
                     console.log(
                       "🪐 ENTER NODE:",
                       node.id
@@ -1252,9 +1341,7 @@ const UniverseScene = observer(({ onSceneSelect, locked = false }) => {
 
           <GalaxyLabelsOverlay
 
-            galaxies={
-              universeConfig.galaxies
-            }
+            galaxies={labelGalaxies}
 
             camera={
               orbitRef.current?.object
@@ -1272,6 +1359,7 @@ const UniverseScene = observer(({ onSceneSelect, locked = false }) => {
 
         )
       }
+
 
     </>
 

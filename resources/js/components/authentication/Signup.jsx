@@ -11,6 +11,7 @@ const { data, setData, post, processing, errors } = useForm({
   username: "",
   password: "",
   password_confirmation: "",
+  privacy_accepted: false,
 });
 
   // 🔐 Password rule validation (frontend)
@@ -33,7 +34,7 @@ const { data, setData, post, processing, errors } = useForm({
     e.preventDefault();
 
     // Guard against invalid submission
-    if (!isPasswordValid || !passwordsMatch) {
+    if (!isPasswordValid || !passwordsMatch || !data.privacy_accepted) {
       return;
     }
 
@@ -119,6 +120,38 @@ const { data, setData, post, processing, errors } = useForm({
             )}
           </div>
 
+          {/* Privacy policy consent */}
+          <div className="form__group">
+            <label
+              className="form__checkbox"
+              style={{
+                display: "flex",
+                alignItems: "flex-start",
+                gap: "0.5rem",
+                cursor: "pointer",
+              }}
+            >
+              <input
+                type="checkbox"
+                name="privacy_accepted"
+                checked={data.privacy_accepted}
+                onChange={(e) => setData("privacy_accepted", e.target.checked)}
+                required
+              />
+              <span>
+                I have read and agree to the{" "}
+                {/* new tab, so what you typed in this form isn't lost */}
+                <a href="/privacy-policy" target="_blank" rel="noopener noreferrer">
+                  Privacy Policy
+                </a>
+              </span>
+            </label>
+
+            {errors.privacy_accepted && (
+              <p className="error">{errors.privacy_accepted}</p>
+            )}
+          </div>
+
           {/* Submit */}
           <div className="form__group">
             <button
@@ -127,7 +160,8 @@ const { data, setData, post, processing, errors } = useForm({
               disabled={
                 processing ||
                 !isPasswordValid ||
-                !passwordsMatch
+                !passwordsMatch ||
+                !data.privacy_accepted
               }
             >
               {processing ? "Signing up..." : "Sign Up"}

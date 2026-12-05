@@ -12,6 +12,9 @@
  *   'light:N'   logged-in user with Total Light >= N
  * Unknown strings fail closed (nobody passes).
  *
+ * Optional SEO keys on any galaxy/system/node: 'title', 'description'
+ * (fallback: generated from the URL segments).
+ *
  * Rules cascade:  defaults -> galaxy -> system -> node.
  * Set 'access' on any level; everything beneath it inherits it unless it
  * overrides it.
@@ -29,6 +32,9 @@ return [
     'galaxies' => [
 
         'lumina-archives' => [
+            'title'       => 'Lumina Archives',
+            'description' => 'The cosmic library of Lightverse: learn what Light is, how to earn it and how the Light economy works.',
+            'access'      => ['view' => 'auth'],   // guests see it as a locked hologram
             'systems' => [
                 'light-codex' => ['nodes' => [
                     'what-is-light' => [],
@@ -48,6 +54,11 @@ return [
         ],
 
         'identity' => [
+            'title'       => 'Identity Nebula',
+            'description' => 'Your Light signature: profile, achievements, badges and your Luminance ranking in Lightverse.',
+            // Whole galaxy is personal data: guests see it as a locked "hologram".
+            // Every system/node below inherits view: auth unless it overrides it.
+            'access'  => ['view' => 'auth'],
             'systems' => [
                 'light-signature' => ['nodes' => [
                     'profile'       => ['access' => ['view' => 'auth']],
@@ -60,21 +71,28 @@ return [
                 ]],
                 'luminance' => ['nodes' => [
                     'score'   => ['access' => ['view' => 'auth']],
-                    'ranking' => [],                              // public leaderboard
+                    'ranking' => [],   // inherits view: auth from the galaxy. For a public
+                                       // leaderboard, set ['access' => ['view' => 'public']]
+                                       // AND make it reachable some other way.
                 ]],
             ],
         ],
 
         'forge' => [
+            'title'       => 'The Forge',
+            'description' => 'Where Light takes form: the Light Generator and Build Area where reputation becomes creation.',
+            'access'      => ['view' => 'auth'],   // guests see it as a locked hologram
             'systems' => [
                 'light-generator' => ['nodes' => [
                     'generator-guide' => [],
-                    'build-area'      => [],   // visible to guests, actions need login
+                    'build-area'      => [],
                 ]],
             ],
         ],
 
         'signal' => [
+            'title'       => 'The Signal',
+            'description' => 'Transparent information from the world: live feeds on markets, science and world events.',
             // Aggregated third-party headlines = thin/duplicate content for Google.
             // Public for visitors, but kept out of the sitemap and sent as noindex.
             // Remove this line if you want it indexed.
@@ -91,6 +109,8 @@ return [
         ],
 
         'exchange' => [
+            'title'       => 'The Exchange',
+            'description' => 'Where money becomes understood: financial literacy on money, banks, inflation, budgeting and compound interest.',
             'systems' => [
                 'money-reality' => ['nodes' => [
                     'what-is-money'  => [],
@@ -106,15 +126,21 @@ return [
         ],
 
         'art-galaxy' => [
+            'title'       => 'Art Galaxy',
+            'description' => 'Build your digital world: create voxel buildings in Verse Forge and share them in the community Gallery.',
+            'access'      => ['view' => 'auth'],   // guests see it as a locked hologram
             'systems' => [
                 'digital-canvas' => ['nodes' => [
-                    'verse-forge' => [],   // guests can look; saving/publishing needs login
+                    'verse-forge' => [],
                     'gallery'     => [],
                 ]],
             ],
         ],
 
         'onchain-reach' => [
+            'title'       => 'Onchain Reach',
+            'description' => 'Blockchain infrastructure in Lightverse: a look at Robinhood Chain, Lightbridge and Snair.',
+            'access'      => ['view' => 'auth'],   // guests see it as a locked hologram
             'systems' => [
                 'robinhood-chain' => ['nodes' => [
                     'chain-overview' => [],

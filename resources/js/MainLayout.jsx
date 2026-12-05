@@ -113,6 +113,10 @@ useEffect(() => {
 
   const isDashboard = url === "/" || url === "/dashboard";
 
+  // Public info pages (privacy policy): keep the navigation, but no Auria
+  // hologram / breadcrumb trail (they only make sense inside the universe).
+  const isLegal = url.startsWith("/privacy-policy");
+
   return (
     <>
       <UniverseBootLoader />
@@ -121,15 +125,24 @@ useEffect(() => {
         <div className="App">
           {!isAuth && (
             <>
-              <AuriaHologram />
+              {!isLegal && <AuriaHologram />}
               <Navigation horizontal />
-              <BreadcrumbTrail onNavigate={(level) => {}} />
+              {!isLegal && <BreadcrumbTrail onNavigate={(level) => {}} />}
             </>
           )}
 
           <div className="layout">{children}</div>
 
-          {!isDashboard && (
+          {/* Guest entry button on /login and /register */}
+          {isAuth && (
+            <div className="asidebar">
+              <div className="asidebar__footer">
+                <ReturnToOrbitButton type="guest" />
+              </div>
+            </div>
+          )}
+
+          {!isAuth && !isDashboard && !isLegal && (
             <div className="asidebar">
               <div className="asidebar__footer">
                 {universeStore.isNode && (

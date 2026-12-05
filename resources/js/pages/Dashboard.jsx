@@ -5,15 +5,22 @@ import { RootStoreContext } from "@/stores/RootStore";
 import MainLayout from "@/MainLayout";
 import { Head, usePage } from "@inertiajs/react";
 import UniverseScene from "@/components/visuals/core/UniverseScene";
+import LockedGalaxyPrompt from "@/components/ui/LockedGalaxyPrompt";
 import BlockDetails from "../components/market/BlockDetails";
 
 const Dashboard = observer(() => {
   const [activeScene, setActiveScene] = useState("market");
   const [mounted, setMounted] = useState(false);
+
+  // { label, requires } when the visitor tried to enter something locked
+  const [gate, setGate] = useState(null);
+
+  // bump to make UniverseScene fly the camera back to the default overview
+  const [resetToken, setResetToken] = useState(0);
   
   // ✅ Get props from Inertia (passed by DashboardController)
   const props = usePage().props;
-  const { symbol, galaxy, system, node } = props;
+  const { symbol, galaxy, system, node, seo } = props;
   
   const rootStore = useContext(RootStoreContext);
   const store = useContext(RootStoreContext).marketStore;
@@ -26,6 +33,10 @@ const Dashboard = observer(() => {
   useEffect(() => {
     setMounted(true);
   }, []);
+
+  useEffect(() => {
+    setGate(null);
+  }, [galaxy, system, node]);
 
   useEffect(() => {
     const urlParams = new URLSearchParams(window.location.search);
@@ -62,11 +73,10 @@ const Dashboard = observer(() => {
 
   return (
     <section className="hero">
-      <Head title="Dashboard">
-        <meta name="keywords" content="blockchain, dashboard, assets, 3D universe, crypto, manage assets" />
-        <meta name="description" content="Manage your blockchain assets in an immersive 3D universe." />
-        <meta property="og:title" content="Dashboard - Blockchain Asset Manager" />
-      </Head>
+      {/* Per-page meta (description, og:*, robots) is rendered server-side in
+          app.blade.php from the `seo` prop; here we only keep the tab title in sync
+          while navigating inside the app. */}
+      <Head title={seo?.title ?? "Universe"} />
 
       {showVerifiedMessage && (
         <div className="message message--success">
@@ -90,7 +100,11 @@ const Dashboard = observer(() => {
       <div className="hero__container">
         {/* ✅ SHOW 3D UNIVERSE (universe/galaxy/system views) */}
         {showUniverse && mounted && (
-          <UniverseScene onSceneSelect={(sceneId) => setActiveScene(sceneId)} />
+          <UniverseScene
+            onSceneSelect={(sceneId) => setActiveScene(sceneId)}
+            onLocked={setGate}
+            resetToken={resetToken}
+          />
         )}
 
         {/* ✅ LOADING STATE */}
@@ -175,6 +189,19 @@ const Dashboard = observer(() => {
           </>
         )}
       </div>
+
+      {/* Outside hero__container so it isn't covered/clipped by the canvas */}
+      {gate && (
+        <LockedGalaxyPrompt
+          label={gate.label}
+          requires={gate.requires}
+          onClose={() => setGate(null)}
+          onBack={() => {
+            setGate(null);
+            setResetToken((t) => t + 1);
+          }}
+        />
+      )}
     </section>
   );
 });

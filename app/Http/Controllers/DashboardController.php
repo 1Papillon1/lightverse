@@ -2,19 +2,17 @@
 
 namespace App\Http\Controllers;
 
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Inertia\Inertia;
 use App\Services\TaskService;
-use App\Models\User;
 use App\Services\UniverseAccess;
-use Illuminate\Http\Exceptions\HttpResponseException;
-
+use App\Models\User;
 
 class DashboardController extends Controller
 {
-
-/**
+    /**
      * Resolve + enforce access for a path. Aborts 404 for unknown paths,
      * redirects guests to login when the page needs auth, 403s when a logged-in
      * user lacks the requirement (e.g. not enough Light).
@@ -45,9 +43,10 @@ class DashboardController extends Controller
         ];
     }
 
-
-    private function checkSystemMastery(User $user, string $systemId)
+    private function checkSystemMastery(?User $user, string $systemId)
     {
+        if (!$user) return;
+
         // Mapiranje sustava na njihove planete (Node-ove)
         // Napomena: ovo bi u budućnosti moglo ići u poseban universe.php config
         $masteryMap = [
@@ -70,30 +69,44 @@ class DashboardController extends Controller
     {
         $this->logVisit($request, ['route' => 'dashboard.index', 'view' => 'universe']);
 
-        return Inertia::render('Dashboard');
+        return Inertia::render('Dashboard', [
+            'universeAccess' => app(UniverseAccess::class)->states($request->user()),
+            'seo'            => app(UniverseAccess::class)->seo(),
+        ]);
     }
 
     public function galaxy(Request $request, string $galaxyId)
     {
+        $access = $this->gate($request, $galaxyId);
+        $user   = $request->user();
+
         $this->logVisit($request, [
             'route'  => 'dashboard.galaxy',
             'galaxy' => $galaxyId,
             'view'   => 'galaxy',
         ]);
 
-         // ✅ Track galaxy visit for Explorer task
-        app(TaskService::class)->progress($request->user(), 'visit_all_galaxies');
+        if ($user) {
+            // ✅ Track galaxy visit for Explorer task
+            app(TaskService::class)->progress($user, 'visit_all_galaxies');
 
+            $this->awardExplorationAchievement($user, $galaxyId);
 
-        $this->awardExplorationAchievement($request->user(), $galaxyId);
+            app(TaskService::class)->progress($user, 'read_10_nodes');
+        }
 
-        app(TaskService::class)->progress($request->user(), 'read_10_nodes');
-
-        return Inertia::render('Dashboard', ['galaxy' => $galaxyId]);
+        return Inertia::render('Dashboard', [
+            'galaxy' => $galaxyId,
+            'access' => $access,
+            'universeAccess' => app(UniverseAccess::class)->states($user),
+            'seo' => app(UniverseAccess::class)->seo($galaxyId, null, null, $access['index']),
+        ]);
     }
 
     public function system(Request $request, string $galaxyId, string $systemId)
     {
+        $access = $this->gate($request, $galaxyId, $systemId);
+
         $this->logVisit($request, [
             'route'  => 'dashboard.system',
             'galaxy' => $galaxyId,
@@ -106,14 +119,19 @@ class DashboardController extends Controller
         return Inertia::render('Dashboard', [
             'galaxy' => $galaxyId,
             'system' => $systemId,
+            'access' => $access,
+            'universeAccess' => app(UniverseAccess::class)->states($request->user()),
+            'seo' => app(UniverseAccess::class)->seo($galaxyId, $systemId, null, $access['index']),
         ]);
     }
 
     public function node(Request $request, string $galaxyId, string $systemId, string $nodeId)
     {
-        $user = $request->user(); // ✅ add this
+        // Gate first: no side effects (achievements, logs) for denied requests.
+        $access = $this->gate($request, $galaxyId, $systemId, $nodeId);
+        $user   = $request->user(); // null for guests
 
-         $this->awardExplorationAchievement($user, $galaxyId);
+        $this->awardExplorationAchievement($user, $galaxyId);
         $this->awardExplorationAchievement($user, $systemId);
         $this->awardExplorationAchievement($user, $nodeId);
 
@@ -128,8 +146,6 @@ class DashboardController extends Controller
             'view'   => 'node',
         ]);
 
-        $this->awardExplorationAchievement($user, $nodeId); // ✅ use $user directly now
-
         $component = $this->resolveNodeComponent($galaxyId, $systemId, $nodeId);
 
         Log::info('NODE COMPONENT RESOLVED', [
@@ -140,8 +156,12 @@ class DashboardController extends Controller
         ]);
 
         $extraProps = [];
+
         if ($nodeId === 'build-area' && $galaxyId === 'forge') {
-            $generator = \App\Models\Generator::where('user_id', $user->id)->first();
+            $generator = $user
+                ? \App\Models\Generator::where('user_id', $user->id)->first()
+                : null;
+
             $extraProps['generator'] = $generator ? [
                 'state'           => $generator->state,
                 'currentStage'    => $generator->current_stage,
@@ -150,7 +170,7 @@ class DashboardController extends Controller
             ] : null;
         }
 
-        // ─── Signal: News feed nodes ──────────────────────────────────────
+        // ─── Signal: News feed nodes (public) ─────────────────────────────
         if ($galaxyId === 'signal') {
             $signalService = app(\App\Services\SignalService::class);
 
@@ -167,7 +187,7 @@ class DashboardController extends Controller
             $extraProps['sourceBreakdown']  = $signalService->sourceBreakdown();
         }
 
-         if ($nodeId === 'notifications') {
+        if ($nodeId === 'notifications' && $user) {
             $extraProps['notifications'] = $user->notifications()
                 ->orderBy('created_at', 'desc')
                 ->limit(50)
@@ -184,11 +204,12 @@ class DashboardController extends Controller
                 ])->toArray();
         }
 
-
         return Inertia::render($component, array_merge([
             'galaxy' => $galaxyId,
             'system' => $systemId,
             'node'   => $nodeId,
+            'access' => $access,
+            'seo'    => app(UniverseAccess::class)->seo($galaxyId, $systemId, $nodeId, $access['index']),
         ], $extraProps));
     }
 

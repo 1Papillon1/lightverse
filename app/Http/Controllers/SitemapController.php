@@ -2,18 +2,16 @@
 
 namespace App\Http\Controllers;
 
-use Illuminate\Http\Request;
+use App\Services\UniverseAccess;
 use Illuminate\Http\Response;
 
 class SitemapController extends Controller
 {
-
-
-     public function index(UniverseAccess $access): Response
+    public function index(UniverseAccess $access): Response
     {
         // Static pages + every public, indexable universe page.
         $paths = array_merge(
-            ['/', '/dashboard', '/register'],
+            ['/', '/dashboard', '/register', '/privacy-policy'],
             $access->indexablePaths(),
         );
 
@@ -30,5 +28,4 @@ class SitemapController extends Controller
 
         return response($xml, 200)->header('Content-Type', 'application/xml');
     }
-
 }

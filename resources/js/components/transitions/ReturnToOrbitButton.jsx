@@ -1,18 +1,27 @@
 // ReturnToOrbitButton.jsx
 import React, { useContext } from "react";
 import { observer } from "mobx-react-lite";
+import { router } from "@inertiajs/react";
 import { RootStoreContext } from "@/stores/RootStore";
 
 const ReturnToOrbitButton = observer(({ type }) => {
   const { universeStore } = useContext(RootStoreContext);
 
-  const handleReturn = () => {
-  if (type === "system") {
-    universeStore.returnToSystem();   // was returnToSystemOrbit()
-  } else if (type === "galaxy") {
-    universeStore.returnToGalaxy();
+  if (type === "guest") {
+    return (
+      <button
+        className="asidebar__button"
+        onClick={() => router.visit("/dashboard")}
+      >
+        Enter without Identity
+      </button>
+    );
   }
-};
+
+  const handleReturn = () => {
+    if (type === "system") universeStore.returnToSystem();
+    else if (type === "galaxy") universeStore.returnToGalaxy();
+  };
 
   const label =
     type === "galaxy"

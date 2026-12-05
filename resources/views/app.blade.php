@@ -1,18 +1,25 @@
 <!DOCTYPE html>
 <html lang="{{ str_replace('_', '-', app()->getLocale()) }}" @class(['dark' => ($appearance ?? 'system') == 'dark'])>
     <head>
+        {{-- ✅ Per-page SEO values, passed by the controller as the `seo` Inertia prop --}}
+        @php
+            $seo       = data_get($page ?? [], 'props.seo', []);
+            $seoDesc   = $seo['description'] ?? 'Build your cosmic identity in Lightverse. Earn Light through contributions, unlock achievements, and explore a 3D universe where your reputation matters.';
+            $seoTitle  = !empty($seo['title']) ? $seo['title'] . ' - ' . config('app.name', 'Lightverse') : null;
+            $ogTitle   = $seoTitle ?? 'Lightverse - Build Your Cosmic Identity | Earn Light & Grow';
+            $seoRobots = ($seo['index'] ?? true) ? 'index, follow' : 'noindex, follow';
+        @endphp
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
-        <meta name="robots" content="index,follow">
         <meta name="csrf-token" content="{{ csrf_token() }}">
 
          {{-- ✅ SEO META TAGS --}}
-        <meta name="robots" content="index, follow">
+        <meta name="robots" content="{{ $seoRobots }}">
         <meta name="author" content="Tin Papucic, Papucic Tin">
         <meta name="theme-color" content="#00ffff">
         
         {{-- ✅ DEFAULT META (will be overridden by page-specific Head tags) --}}
-        <meta name="description" content="Build your cosmic identity in Lightverse. Earn Light through contributions, unlock achievements, and explore a 3D universe where your reputation matters.">
+        <meta name="description" content="{{ $seoDesc }}">
         <meta name="keywords" content="lightverse, web3, blockchain, reputation platform, light economy, achievements, identity, cosmic universe, 3D platform">
         
         {{-- ✅ OPEN GRAPH (FACEBOOK/LINKEDIN) --}}
@@ -20,8 +27,8 @@
         <meta property="og:site_name" content="Lightverse">
         <meta property="og:locale" content="en_US">
         <meta property="og:url" content="{{ url()->current() }}">
-        <meta property="og:title" content="Lightverse - Build Your Cosmic Identity | Earn Light & Grow">
-        <meta property="og:description" content="Forge your reputation-based identity in a 3D cosmic universe. Earn Light through contributions, unlock achievements, and build your legacy.">
+        <meta property="og:title" content="{{ $ogTitle }}">
+        <meta property="og:description" content="{{ $seoDesc }}">
         <meta property="og:image" content="{{ url('/og-image.png') }}">
         <meta property="og:image:secure_url" content="{{ url('/og-image.png') }}">
         <meta property="og:image:type" content="image/png">
@@ -34,8 +41,8 @@
         <meta name="twitter:site" content="@lightverse">
         <meta name="twitter:creator" content="@lightverse">
         <meta name="twitter:url" content="{{ url()->current() }}">
-        <meta name="twitter:title" content="Lightverse - Build Your Cosmic Identity | Earn Light">
-        <meta name="twitter:description" content="Build your cosmic identity. Earn Light through contributions. Explore a 3D Web3 universe.">
+        <meta name="twitter:title" content="{{ $ogTitle }}">
+        <meta name="twitter:description" content="{{ $seoDesc }}">
         <meta name="twitter:image" content="{{ url('/twitter-card.png') }}">
         <meta name="twitter:image:alt" content="Where Light Becomes Reality">
         
@@ -167,7 +174,7 @@
             }
         </style>
 
-        <title inertia>{{ config('app.name', 'Laravel') }}</title>
+        <title inertia>{{ $seoTitle ?? config('app.name', 'Laravel') }}</title>
         <link rel="icon" href="/logo.ico" type="image/x-icon">
 
         <link rel="preconnect" href="https://fonts.bunny.net">

@@ -2,7 +2,7 @@
 import { useContext, useState, useEffect, useRef } from "react";
 import { observer } from "mobx-react-lite";
 import { RootStoreContext } from "@/stores/RootStore";
-import { usePage } from "@inertiajs/react";
+import { Link, usePage } from "@inertiajs/react";
 
 import accountIcon from "@/assets/icons/account_circle.svg";
 import LightDisplay from "@/components/light/LightDisplay";
@@ -54,7 +54,24 @@ const Navigation = observer(({ horizontal = false }) => {
     userStore.logout();
   };
 
-  if (!horizontal || !isLoggedIn) return null;
+  if (!horizontal) return null;
+
+  // Guests: only two entry buttons
+  if (!isLoggedIn) {
+    return (
+      <nav className="navigation navigation--horizontal navigation--guest">
+        <ul className="navigation__list navigation__list--horizontal">
+          <li
+            className="navigation__guest"
+            style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}
+          >
+            <Link href="/login" className="button">Sign in</Link>
+            <Link href="/register" className="button">Register</Link>
+          </li>
+        </ul>
+      </nav>
+    );
+  }
 
   return (
     <nav className="navigation navigation--horizontal">
