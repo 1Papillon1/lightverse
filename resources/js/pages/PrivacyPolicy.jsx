@@ -66,6 +66,7 @@ const SECTIONS = [
       "We may update this policy. The date below shows the latest version, and significant changes will be announced in Lightverse.",
     ],
   },
+  
 ];
 
 const heading = {
@@ -107,6 +108,8 @@ export default function PrivacyPolicy() {
               )}
             </section>
           ))}
+
+          
 
           <p style={{ opacity: 0.6, marginTop: "1.5rem", fontSize: "0.85rem" }}>
             Last updated: {LAST_UPDATED}

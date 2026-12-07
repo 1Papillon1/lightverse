@@ -26,6 +26,8 @@ Route::get('/debug/models', function () {
 
 Route::get('/privacy-policy', fn () => Inertia::render('PrivacyPolicy'))->name('privacy');
 
+Route::get('/debug/generator', fn () => Inertia::render('Debug/GeneratorPreview'));
+
 // ============================================
 // 🌐 LANDING PAGE (Public or redirect if authenticated)
 // ============================================

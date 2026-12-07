@@ -10,17 +10,30 @@ use Illuminate\Support\Facades\Log;
 
 class AuthController extends Controller
 {
+    /** Bump when the Privacy Policy changes materially (stored with each consent). */
+    private const PRIVACY_POLICY_VERSION = '1.0';
+
     public function register(Request $request): RedirectResponse
     {
         $request->validate([
             'username' => 'required|string|max:255|unique:users,username',
             'password' => 'required|string|min:8|confirmed',
+            'privacy_accepted' => 'accepted',
+        ], [
+            'privacy_accepted.accepted' => 'You must accept the Privacy Policy to create an account.',
         ]);
 
-        $user = User::create([
+        $user = new User([
             'username' => $request->username,
             'password' => bcrypt($request->password),
         ]);
+
+        // Consent proof is set with forceFill so it can never be mass-assigned
+        // from user input (it is deliberately not in $fillable).
+        $user->forceFill([
+            'privacy_accepted_at'    => now(),
+            'privacy_policy_version' => self::PRIVACY_POLICY_VERSION,
+        ])->save();
 
         Auth::login($user);
 

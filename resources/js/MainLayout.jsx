@@ -15,6 +15,7 @@ import AuriaHologram from "@/components/visuals/AuriaHologram";
 import Settings from "@/pages/Settings";
 import AchievementsOverlay from "@/components/user/AchievementsOverlay";
 import AdminPanel from "@/components/admin/AdminPanel";
+import MusicToggle from "@/components/audio/MusicToggle";
 
 const MainLayout = observer(({ children }) => {
   const rootStore = useRootStore();
@@ -132,6 +133,9 @@ useEffect(() => {
           )}
 
           <div className="layout">{children}</div>
+
+          {/* Ambient music: mounted here so it persists across page visits */}
+          <MusicToggle />
 
           {/* Guest entry button on /login and /register */}
           {isAuth && (
