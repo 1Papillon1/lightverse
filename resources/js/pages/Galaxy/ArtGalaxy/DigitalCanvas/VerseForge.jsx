@@ -1,20 +1,24 @@
 // resources/js/Pages/Galaxy/ArtGalaxy/DigitalCanvas/VerseForge.jsx
+//
+// Verse Forge: click / tap the terrain to generate a sci-fi city, building by
+// building. The 3D scene is UniverseBackdrop (+ Terrain); CityBuilder renders
+// inside its <Canvas>, CityHud is a plain DOM overlay.
 
-import React, { useState } from 'react';
-import { Head } from '@inertiajs/react';
-import MainLayout from '@/MainLayout';
-import UniverseBackdrop from '@/components/visuals/UniverseBackdrop';
-import VoxelBuilder from '@/components/visuals/VoxelBuilder';
-import { useRootStore } from '@/stores/RootStore';
-import { observer } from 'mobx-react-lite';
+import React, { useEffect, useState } from "react";
+import { Head, usePage } from "@inertiajs/react";
+import { observer } from "mobx-react-lite";
+import MainLayout from "@/MainLayout";
+import UniverseBackdrop from "@/components/visuals/UniverseBackdrop";
+import CityBuilder from "@/components/city/CityBuilder";
+import CityHud from "@/components/city/CityHud";
+import { useRootStore } from "@/stores/RootStore";
 
 // ─────────────────────────────────────────────────────────────
-// PUBLISH MODAL - reuse-a postojeće .overlay klase iz overlay.scss,
-// bez ijedne nove SCSS klase potrebne za ovo.
+// PUBLISH MODAL - unchanged (reuses the existing .overlay classes)
 // ─────────────────────────────────────────────────────────────
 
 const PublishModal = ({ onClose, onPublish, busy }) => {
-  const [title, setTitle] = useState('');
+  const [title, setTitle] = useState("");
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -27,7 +31,7 @@ const PublishModal = ({ onClose, onPublish, busy }) => {
       <div className="overlay__content">
         <h2 className="overlay__title">PUBLISH</h2>
         <p className="overlay__text">
-          Give your creation a name. Once published, it appears in the public
+          Give your city a name. Once published, it appears in the public
           Gallery exactly as it is right now - a permanent snapshot.
         </p>
 
@@ -37,22 +41,22 @@ const PublishModal = ({ onClose, onPublish, busy }) => {
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             maxLength={100}
-            placeholder="Name your creation..."
+            placeholder="Name your city..."
             style={{
-              width: '100%',
-              padding: '10px 14px',
-              borderRadius: '8px',
-              border: '1px solid rgba(0,255,255,0.4)',
-              background: 'rgba(0,0,0,0.3)',
-              color: '#fff',
-              fontFamily: 'Orbitron, sans-serif',
-              fontSize: '14px',
-              textAlign: 'center',
-              marginBottom: '1.5rem',
+              width: "100%",
+              padding: "10px 14px",
+              borderRadius: "8px",
+              border: "1px solid rgba(0,255,255,0.4)",
+              background: "rgba(0,0,0,0.3)",
+              color: "#fff",
+              fontFamily: "Orbitron, sans-serif",
+              fontSize: "14px",
+              textAlign: "center",
+              marginBottom: "1.5rem",
             }}
           />
 
-          <div className="overlay__buttons-bar" style={{ position: 'static', transform: 'none' }}>
+          <div className="overlay__buttons-bar" style={{ position: "static", transform: "none" }}>
             <button
               type="button"
               className="overlay__button overlay__button--skip"
@@ -61,12 +65,8 @@ const PublishModal = ({ onClose, onPublish, busy }) => {
             >
               Cancel
             </button>
-            <button
-              type="submit"
-              className="overlay__button"
-              disabled={!title.trim() || busy}
-            >
-              {busy ? '...' : 'Publish'}
+            <button type="submit" className="overlay__button" disabled={!title.trim() || busy}>
+              {busy ? "..." : "Publish"}
             </button>
           </div>
         </form>
@@ -77,133 +77,70 @@ const PublishModal = ({ onClose, onPublish, busy }) => {
 
 // ─────────────────────────────────────────────────────────────
 
+// ASSUMPTION: Inertia shares Light as props.light.user = { core, stable, active, total }
+// (what LightBadge reads). Adjust here if the shape differs.
+function useTotalLight() {
+  const l = usePage().props?.light?.user;
+  if (!l) return 0;
+  return Number.isFinite(l.total) ? l.total : (l.core || 0) + (l.stable || 0) + (l.active || 0);
+}
+
 const VerseForge = observer(() => {
-    const { voxelStore } = useRootStore();
-    const [showPublishModal, setShowPublishModal] = useState(false);
-    const [publishing, setPublishing] = useState(false);
-    const [publishError, setPublishError] = useState(null);
+  const { cityStore } = useRootStore();
+  const totalLight = useTotalLight();
 
-    const handlePublish = async (title) => {
-        setPublishing(true);
-        setPublishError(null);
+  const [showPublishModal, setShowPublishModal] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const [publishError, setPublishError] = useState(null);
 
-        const result = await voxelStore.publishBuilding(title);
+  useEffect(() => {
+    cityStore.setLight(totalLight);
+  }, [cityStore, totalLight]);
 
-        setPublishing(false);
+  useEffect(() => {
+    cityStore.load();
+  }, [cityStore]);
 
-        if (result) {
-            setShowPublishModal(false);
-            // Ovdje bi bilo lijepo pokazati kratku "Published!" potvrdu -
-            // ostavljam otvoreno, ovisi imaš li već toast/notification sustav
-            // (vidio sam da imaš NotificationController - moglo bi se spojiti).
-        } else {
-            setPublishError('Something went wrong. Please try again.');
-        }
-    };
+  const handlePublish = async (title) => {
+    setPublishing(true);
+    setPublishError(null);
 
-    return (
-        <div onContextMenu={(e) => e.preventDefault()} style={{ width: '100vw', height: '100vh' }}>
-            <Head>
-                <title>Verse Forge</title>
-            </Head>
+    const ok = await cityStore.publish(title);
 
-            <UniverseBackdrop>
-                {/* VoxelBuilder ide UNUTAR jer backdrop sadrži <Canvas> */}
-                <VoxelBuilder />
-            </UniverseBackdrop>
+    setPublishing(false);
 
-            {/* 2D UI za selekciju materijala može ići ovdje */}
-            <div className="forge-build__overlay" style={{ pointerEvents: 'none' }}>
-               <div style={{ position: 'absolute', top: '10vh', left: '40px', pointerEvents: 'none' }}>
-                    <h2 className="forge-build__overlay__title" style={{ color: 'white', fontFamily: 'Orbitron', fontSize: '18px', margin: 0 }}>
-                        VOXEL CAPACITY
-                    </h2>
-                    <div style={{
-                        width: '200px', height: '4px', background: 'rgba(255,255,255,0.1)',
-                        marginTop: '8px', position: 'relative'
-                    }}>
-                        <div style={{
-                            width: `${(voxelStore.voxels.length / voxelStore.maxBlocks) * 100}%`,
-                            height: '100%', background: '#00f2ff', boxShadow: '0 0 10px #00f2ff',
-                            transition: 'width 0.3s ease'
-                        }} />
-                    </div>
-                    <p style={{ color: 'rgba(255,255,255,0.5)', fontSize: '10px', marginTop: '5px' }}>
-                        {voxelStore.voxels.length} / {voxelStore.maxBlocks} BLOCKS USED
-                    </p>
-                </div>
+    if (ok) {
+      setShowPublishModal(false);
+      // Hook a "Published!" toast / NotificationController here if you want one.
+    } else {
+      setShowPublishModal(false);
+      setPublishError("Could not publish right now. Please try again.");
+    }
+  };
 
-                {/* Publish gumb - pointerEvents auto jer je klikabilan,
-                    dok mu je parent pointerEvents:none (HUD passthrough) */}
-                <div style={{ position: 'absolute', top: '17vh', left: "40px", pointerEvents: 'auto' }}>
-                    <button
-                        onClick={() => setShowPublishModal(true)}
-                        disabled={voxelStore.voxels.length === 0}
-                        style={{
-                            background: voxelStore.voxels.length === 0
-                                ? 'rgba(255,255,255,0.05)'
-                                : 'linear-gradient(90deg, #00ffff, #8f00ff)',
-                            color: voxelStore.voxels.length === 0 ? 'rgba(255,255,255,0.3)' : '#fff',
-                            border: 'none',
-                            borderRadius: '8px',
-                            padding: '10px 20px',
-                            fontFamily: 'Orbitron',
-                            fontWeight: 'bold',
-                            fontSize: '13px',
-                            textTransform: 'uppercase',
-                            cursor: voxelStore.voxels.length === 0 ? 'default' : 'pointer',
-                            boxShadow: voxelStore.voxels.length === 0 ? 'none' : '0 0 10px #00ffff80',
-                        }}
-                    >
-                        ✦ Publish to Gallery
-                    </button>
-                    {publishError && (
-                        <p style={{ color: '#ff0088', fontSize: '11px', marginTop: '6px', textAlign: 'right' }}>
-                            {publishError}
-                        </p>
-                    )}
-                </div>
+  return (
+    <div onContextMenu={(e) => e.preventDefault()} style={{ width: "100vw", height: "100vh" }}>
+      <Head>
+        <title>Verse Forge</title>
+      </Head>
 
-                {/* TESTING TOOL - briše sve blokove odjednom. Namjerno lijevo DOLJE,
-                    daleko od Publish gumba (gore desno) da se ne klikne slučajno.
-                    Ukloni ovaj blok kad dekoracijski sustav bude gotov i stabilan -
-                    ovo je alat za tebe dok testiraš rotacije/skalu modela, ne
-                    finalna korisnička funkcionalnost. */}
-                <div style={{ position: 'absolute', bottom: '40px', left: '40px', pointerEvents: 'auto' }}>
-                    <button
-                        onClick={() => {
-                            if (window.confirm('Obriši SVE blokove? Ovo se ne može poništiti.')) {
-                                voxelStore.clearAll();
-                            }
-                        }}
-                        disabled={voxelStore.voxels.length === 0}
-                        style={{
-                            background: 'rgba(255,0,136,0.15)',
-                            border: '1px solid rgba(255,0,136,0.6)',
-                            color: voxelStore.voxels.length === 0 ? 'rgba(255,255,255,0.2)' : '#ff0088',
-                            borderRadius: '8px',
-                            padding: '8px 16px',
-                            fontFamily: 'Orbitron',
-                            fontSize: '11px',
-                            textTransform: 'uppercase',
-                            cursor: voxelStore.voxels.length === 0 ? 'default' : 'pointer',
-                        }}
-                    >
-                        🗑 Clear All (testing)
-                    </button>
-                </div>
-            </div>
+      <UniverseBackdrop>
+        {/* Inside the backdrop because the backdrop owns the <Canvas> */}
+        <CityBuilder />
+      </UniverseBackdrop>
 
-            {showPublishModal && (
-                <PublishModal
-                    busy={publishing}
-                    onClose={() => setShowPublishModal(false)}
-                    onPublish={handlePublish}
-                />
-            )}
-        </div>
-    );
+      <CityHud onPublishClick={() => setShowPublishModal(true)} publishError={publishError} />
+
+      {showPublishModal && (
+        <PublishModal
+          busy={publishing}
+          onClose={() => setShowPublishModal(false)}
+          onPublish={handlePublish}
+        />
+      )}
+    </div>
+  );
 });
 
-VerseForge.layout = page => <MainLayout children={page} />;
+VerseForge.layout = (page) => <MainLayout children={page} />;
 export default VerseForge;

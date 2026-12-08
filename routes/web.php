@@ -11,6 +11,7 @@ use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\Api\VoxelController;
 use App\Http\Controllers\Api\GalleryController;
+use App\Http\Controllers\Api\CityController;
 use Inertia\Inertia;
 
 
@@ -65,6 +66,11 @@ Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
 // ============================================
  
 Route::middleware(['auth'])->prefix('api')->group(function () {
+
+
+Route::get('/city/{planetId}', [CityController::class, 'show']);
+Route::post('/city/{planetId}', [CityController::class, 'save']);
+
     Route::get('/buildings', [GalleryController::class, 'index']);
     Route::get('/buildings/{building}', [GalleryController::class, 'show']);
     Route::post('/buildings', [GalleryController::class, 'publish']);
