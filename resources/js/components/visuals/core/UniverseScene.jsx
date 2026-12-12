@@ -31,6 +31,89 @@ import GalaxyLabelsOverlay from "@/components/ui/GalaxyLabelsOverlay";
 import HologramGroup from "@/components/visuals/effects/HologramGroup";
 
 
+/*
+|--------------------------------------------------------------------------
+| RESPONSIVE UNIVERSE CAMERA
+|--------------------------------------------------------------------------
+|
+| The vertical field of view is fixed, so on a small screen the same framing
+| makes every galaxy physically smaller. The universe camera distance is
+| therefore multiplied by a scale that shrinks with the viewport's SHORTER
+| side (works for portrait, landscape, tablets, desktop alike).
+|
+|   scale = clamp( (shortSide / REF_SHORT_SIDE) ^ EXPONENT, MIN_SCALE, 1 )
+|
+|   >= 800px short side (desktop, big tablets)  -> 1.00  (unchanged)
+|      ~390px (phones)                           -> ~0.70 (galaxies ~1.4x larger)
+|
+| Tuning knobs: lower MIN_SCALE / REF_SHORT_SIDE or raise EXPONENT toward 1
+| for bigger galaxies on small screens; do the opposite for smaller.
+|
+| Before this change the camera was effectively pinned at distance 200
+| (OrbitControls maxDistance clamped the (0,150,500) start position), so
+| 200 / 100 / 200 below are the existing base distance / min / max.
+*/
+
+const CAMERA_SCALE = {
+  REF_SHORT_SIDE: 800,
+  EXPONENT: 0.5,
+  MIN_SCALE: 0.55,
+  STEP: 0.05, // quantised so mobile address-bar resizes don't nudge the camera
+};
+
+const UNIVERSE_CAMERA_DIRECTION = [0, 150, 500]; // direction only; length comes from the distance below
+const UNIVERSE_BASE_DISTANCE = 200;
+const UNIVERSE_MIN_DISTANCE = 100;
+const UNIVERSE_MAX_DISTANCE = 200;
+
+function computeCameraScale(width, height) {
+  const shortSide = Math.max(1, Math.min(width, height));
+  const raw = Math.pow(shortSide / CAMERA_SCALE.REF_SHORT_SIDE, CAMERA_SCALE.EXPONENT);
+  const clamped = Math.min(1, Math.max(CAMERA_SCALE.MIN_SCALE, raw));
+  return Math.round(clamped / CAMERA_SCALE.STEP) * CAMERA_SCALE.STEP;
+}
+
+function universeCameraPosition(scale) {
+  const [x, y, z] = UNIVERSE_CAMERA_DIRECTION;
+  const length = Math.hypot(x, y, z);
+  const distance = UNIVERSE_BASE_DISTANCE * scale;
+  return [(x / length) * distance, (y / length) * distance, (z / length) * distance];
+}
+
+function useCameraScale() {
+  const [scale, setScale] = useState(() =>
+    typeof window === "undefined"
+      ? 1
+      : computeCameraScale(window.innerWidth, window.innerHeight)
+  );
+
+  useEffect(() => {
+    let frame = 0;
+
+    const update = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        // innerWidth/innerHeight (layout viewport) - NOT visualViewport, so
+        // pinch-zooming the page never moves the camera.
+        setScale(computeCameraScale(window.innerWidth, window.innerHeight));
+      });
+    };
+
+    window.addEventListener("resize", update);
+    window.addEventListener("orientationchange", update);
+    update();
+
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("resize", update);
+      window.removeEventListener("orientationchange", update);
+    };
+  }, []);
+
+  return scale;
+}
+
+
 // onLocked({ label, requires }) is called when the visitor tries to enter a
 // locked galaxy/system/node. The parent (Dashboard) decides how to show it.
 // resetToken: when this number changes, the camera flies back to the default
@@ -227,6 +310,21 @@ const UniverseScene = observer(({ onSceneSelect, onLocked, resetToken = 0, locke
 
   const orbitRef = useRef(null);
 
+  // Responsive universe camera (see RESPONSIVE UNIVERSE CAMERA above).
+  // scaleRef lets long-lived handlers (Escape key, gsap callbacks) always
+  // read the CURRENT scale instead of the one from the render they closed over.
+  const cameraScale = useCameraScale();
+  const scaleRef = useRef(cameraScale);
+  scaleRef.current = cameraScale;
+  const prevScaleRef = useRef(cameraScale);
+
+  // Canvas only reads its `camera` prop on creation - freeze it so later
+  // scale changes can never snap the camera back to the default.
+  const [initialCamera] = useState(() => ({
+    position: universeCameraPosition(cameraScale),
+    fov: 80,
+  }));
+
   const [sceneReady, setSceneReady] = useState(false);
 
   // UI only:
@@ -357,10 +455,12 @@ const UniverseScene = observer(({ onSceneSelect, onLocked, resetToken = 0, locke
 
     if (view === "universe") {
 
+      const [ux, uy, uz] = universeCameraPosition(scaleRef.current);
+
       camera.position.set(
-        0,
-        150,
-        500
+        ux,
+        uy,
+        uz
       );
 
       controls.target.set(
@@ -515,6 +615,42 @@ const UniverseScene = observer(({ onSceneSelect, onLocked, resetToken = 0, locke
 
   /*
   |--------------------------------------------------------------------------
+  | RESCALE CAMERA WHEN THE SCREEN CHANGES (rotate phone, resize window)
+  |--------------------------------------------------------------------------
+  |
+  | Scales the camera's distance from its target by the change in scale, so
+  | the visitor keeps their angle and relative zoom. Only the universe view
+  | is affected.
+  |
+  */
+
+  useEffect(() => {
+
+    const previous = prevScaleRef.current;
+    prevScaleRef.current = cameraScale;
+
+    if (previous === cameraScale || view !== "universe") return;
+
+    const controls = orbitRef.current;
+    if (!controls) return;
+
+    const camera = controls.object;
+    const target = controls.target;
+    const ratio = cameraScale / previous;
+
+    camera.position.set(
+      target.x + (camera.position.x - target.x) * ratio,
+      target.y + (camera.position.y - target.y) * ratio,
+      target.z + (camera.position.z - target.z) * ratio
+    );
+
+    controls.update();
+
+  }, [cameraScale, view]);
+
+
+  /*
+  |--------------------------------------------------------------------------
   | RETURN TO UNIVERSE
   |--------------------------------------------------------------------------
   */
@@ -533,11 +669,13 @@ const UniverseScene = observer(({ onSceneSelect, onLocked, resetToken = 0, locke
     gsap.killTweensOf(controls.target);
 
 
+    const [homeX, homeY, homeZ] = universeCameraPosition(scaleRef.current);
+
     gsap.to(camera.position, {
 
-      x: 0,
-      y: 150,
-      z: 500,
+      x: homeX,
+      y: homeY,
+      z: homeZ,
 
       duration: 1.2,
 
@@ -650,9 +788,9 @@ const UniverseScene = observer(({ onSceneSelect, onLocked, resetToken = 0, locke
 
       cameraOffset = {
 
-        x: position[0] + 150,
+        x: position[0] + 150 * scaleRef.current,
         y: position[1],
-        z: position[2] + 100,
+        z: position[2] + 100 * scaleRef.current,
 
       };
 
@@ -661,8 +799,8 @@ const UniverseScene = observer(({ onSceneSelect, onLocked, resetToken = 0, locke
       cameraOffset = {
 
         x: position[0],
-        y: position[1] + 60,
-        z: position[2] + 200,
+        y: position[1] + 60 * scaleRef.current,
+        z: position[2] + 200 * scaleRef.current,
 
       };
 
@@ -1029,10 +1167,7 @@ const UniverseScene = observer(({ onSceneSelect, onLocked, resetToken = 0, locke
 
       <Canvas
 
-        camera={{
-          position: [0, 150, 500],
-          fov: 80,
-        }}
+        camera={initialCamera}
 
         gl={{
           outputColorSpace: "srgb",
@@ -1115,13 +1250,17 @@ const UniverseScene = observer(({ onSceneSelect, onLocked, resetToken = 0, locke
           minDistance={
             view === "system"
               ? 10
-              : 100
+              : view === "universe"
+                ? UNIVERSE_MIN_DISTANCE * cameraScale
+                : 100
           }
 
           maxDistance={
             view === "system"
               ? 50
-              : 200
+              : view === "universe"
+                ? (UNIVERSE_MAX_DISTANCE * cameraScale) * 2
+                : 200
           }
 
         />
