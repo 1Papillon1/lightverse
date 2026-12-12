@@ -1,0 +1,1712 @@
+================================================================================
+COMBINED FILES
+Source:    /home/lightver/public_html/resources/js/city/generator
+Generated: 2026-12-12 19:17:54
+Files:     10
+================================================================================
+
+================================================================================
+FILE: Building.php
+================================================================================
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use App\Models\User;
+
+
+class Building extends Model
+{
+    protected $fillable = [
+        'user_id', 'planet_id', 'title', 'voxel_data',
+        'block_count', 'light_received', 'comment_count',
+        'rating_average', 'rating_count', 'published_at',
+    ];
+
+    protected $casts = [
+        'voxel_data'   => 'array',
+        'published_at' => 'datetime',
+    ];
+
+    // Sent with every building so the gallery renders it with the CREATOR's
+    // procedural style (the same seed the builder used), not seed 0.
+    protected $appends = ['seed'];
+
+    public function getSeedAttribute(): int
+    {
+        return Voxel::seedForUser((int) $this->user_id);
+    }
+
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(User::class);
+    }
+
+    public function contributions(): HasMany
+    {
+        return $this->hasMany(BuildingContribution::class);
+    }
+
+    public function comments(): HasMany
+    {
+        return $this->hasMany(BuildingComment::class)->where('is_hidden', false);
+    }
+
+    public function ratings(): HasMany
+    {
+        return $this->hasMany(BuildingRating::class);
+    }
+
+    public function hasContributionFrom(User $user): bool
+    {
+        return $this->contributions()->where('user_id', $user->id)->exists();
+    }
+}
+
+
+================================================================================
+FILE: Gallery.jsx
+================================================================================
+// resources/js/Pages/Galaxy/ArtGalaxy/DigitalCanvas/Gallery.jsx
+import React, { useEffect, useState, useCallback } from "react";
+import { Head } from "@inertiajs/react";
+import { observer } from "mobx-react-lite";
+import { Canvas } from "@react-three/fiber";
+import { OrbitControls } from "@react-three/drei";
+import axios from "axios";
+import MainLayout from "@/MainLayout";
+import UniverseBackdrop from "@/components/visuals/UniverseBackdrop";
+import VoxelPreview from "@/components/visuals/VoxelPreview";
+
+// ─────────────────────────────────────────────────────────────
+// LISTA - grid hologram kartica koje "materijaliziraju" iz projektora
+// ─────────────────────────────────────────────────────────────
+
+const BuildingCard = ({ building, index, onOpen }) => (
+  <div
+    className="lumina-codex__card lumina-codex__card--grid"
+    style={{ animationDelay: `${Math.min(index * 0.05, 0.6)}s` }}
+    onClick={() => onOpen(building.id)}
+  >
+    <div className="lumina-codex__core">
+      <div className="lumina-codex__thumb">
+        <Canvas camera={{ position: [40, 30, 40], fov: 45 }}>
+          <ambientLight intensity={0.6} />
+          <pointLight position={[20, 20, 20]} intensity={1} />
+          <VoxelPreview voxels={building.voxel_data} seed={building.seed} />
+        </Canvas>
+      </div>
+      <h3>{building.title}</h3>
+      <div className="lumina-codex__badge">✦ {building.light_received} Light</div>
+      <p>by {building.user?.username} · {building.block_count} blocks</p>
+      <ul className="lumina-codex__examples">
+        <li>💬 {building.comment_count} comments</li>
+        <li>★ {building.rating_average || "—"} ({building.rating_count} ratings)</li>
+      </ul>
+    </div>
+  </div>
+);
+
+const GalleryList = ({ onOpen }) => {
+  const [buildings, setBuildings] = useState([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    axios
+      .get("/api/buildings")
+      .then(({ data }) => setBuildings(data.data ?? data))
+      .catch((err) => console.error("Gallery: greška pri dohvaćanju izgradnji", err))
+      .finally(() => setLoading(false));
+  }, []);
+
+  return (
+    <div className="lumina-codex__grid">
+      {loading && <p style={{ color: "#e0f7ff" }}>Loading...</p>}
+
+      {buildings.map((b, i) => (
+        <BuildingCard key={b.id} building={b} index={i} onOpen={onOpen} />
+      ))}
+
+      {!loading && buildings.length === 0 && (
+        <div className="lumina-codex__empty">
+          <h2 className="lumina-codex__empty-title">The Gallery Is Empty</h2>
+          <p className="lumina-codex__empty-text">
+            No creations have been published yet. Step into Verse Forge, build
+            something, and be the first to leave your mark here.
+          </p>
+        </div>
+      )}
+    </div>
+  );
+};
+
+// ─────────────────────────────────────────────────────────────
+// DETALJ - jedna centralna hologram kartica (isti mehanizam kao Earning.jsx)
+// ─────────────────────────────────────────────────────────────
+
+const StarRating = ({ myRating, onRate, disabled }) => {
+  const [hover, setHover] = useState(null);
+  const shown = hover ?? myRating ?? 0;
+
+  return (
+    <div className="lumina-codex__stars">
+      {[1, 2, 3, 4, 5].map((n) => (
+        <span
+          key={n}
+          className={`lumina-codex__star ${n <= shown ? "lumina-codex__star--filled" : ""}`}
+          onClick={() => !disabled && onRate(n)}
+          onMouseEnter={() => !disabled && setHover(n)}
+          onMouseLeave={() => !disabled && setHover(null)}
+        >
+          ★
+        </span>
+      ))}
+    </div>
+  );
+};
+
+const GalleryDetail = ({ buildingId, onBack }) => {
+  const [building, setBuilding] = useState(null);
+  const [myRating, setMyRating] = useState(null);
+  const [hasContributed, setHasContributed] = useState(false);
+  const [comments, setComments] = useState([]);
+  const [commentText, setCommentText] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(() => {
+    setLoading(true);
+    axios
+      .get(`/api/buildings/${buildingId}`)
+      .then(({ data }) => {
+        setBuilding(data.building);
+        setComments(data.building.comments ?? []);
+        setMyRating(data.my_rating);
+        setHasContributed(data.has_contributed);
+      })
+      .catch((err) => console.error("Gallery detail: greška pri dohvaćanju", err))
+      .finally(() => setLoading(false));
+  }, [buildingId]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const handleContribute = async () => {
+    if (busy || hasContributed) return;
+    setBusy(true);
+    try {
+      await axios.post(`/api/buildings/${buildingId}/contribute`);
+      setHasContributed(true);
+      setBuilding((b) => ({ ...b, light_received: b.light_received + 15 }));
+    } catch (err) {
+      console.error("Greška pri contribute-u", err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRate = async (rating) => {
+    if (busy) return;
+    setBusy(true);
+    const previous = myRating;
+    setMyRating(rating);
+    try {
+      await axios.post(`/api/buildings/${buildingId}/rating`, { rating });
+    } catch (err) {
+      console.error("Greška pri ocjenjivanju", err);
+      setMyRating(previous);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleComment = async (e) => {
+    e.preventDefault();
+    if (!commentText.trim() || busy) return;
+    setBusy(true);
+    try {
+      const { data } = await axios.post(`/api/buildings/${buildingId}/comments`, {
+        body: commentText.trim(),
+      });
+      setComments((c) => [...c, data]);
+      setCommentText("");
+      setBuilding((b) => ({ ...b, comment_count: b.comment_count + 1 }));
+    } catch (err) {
+      console.error("Greška pri komentiranju", err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (loading || !building) {
+    return (
+      <div className="lumina-codex__card" style={{ opacity: 1, pointerEvents: "auto" }}>
+        <div className="lumina-codex__core">
+          <p style={{ color: "#e0f7ff", textAlign: "center" }}>
+            {loading ? "Učitavanje..." : "Izgradnja nije pronađena."}
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="lumina-codex__card" style={{ opacity: 1, pointerEvents: "auto" }}>
+      <div className="lumina-codex__core lumina-codex__core--detail">
+        <div className="lumina-codex__thumb">
+          <Canvas camera={{ position: [50, 40, 50], fov: 45 }}>
+            <ambientLight intensity={0.6} />
+            <pointLight position={[30, 30, 30]} intensity={1} />
+            <VoxelPreview voxels={building.voxel_data} seed={building.seed} autoRotate={false} />
+            <OrbitControls enablePan={false} />
+          </Canvas>
+        </div>
+
+        <h3>{building.title}</h3>
+        <p style={{ textAlign: "center", marginTop: "-0.5rem" }}>
+          by {building.user?.username} · {building.block_count} blokova
+        </p>
+
+        <div className="lumina-codex__actions">
+          <div className="lumina-codex__badge">✦ {building.light_received} Light</div>
+          <StarRating myRating={myRating} onRate={handleRate} disabled={busy} />
+          <button
+            className="lumina-codex__contribute-btn"
+            onClick={handleContribute}
+            disabled={hasContributed || busy}
+          >
+            {hasContributed ? "✓ Podržano" : "Podrži"}
+          </button>
+        </div>
+
+        <form className="lumina-codex__comment-form" onSubmit={handleComment}>
+          <input
+            className="lumina-codex__comment-input"
+            value={commentText}
+            onChange={(e) => setCommentText(e.target.value)}
+            placeholder="Ostavi komentar..."
+            maxLength={500}
+          />
+        </form>
+
+        <div className="lumina-codex__comment-list">
+          {comments.map((c) => (
+            <div key={c.id} className="lumina-codex__comment">
+              <strong>{c.user?.username}</strong>
+              <p>{c.body}</p>
+            </div>
+          ))}
+          {comments.length === 0 && (
+            <p style={{ color: "rgba(224,247,255,0.4)", fontSize: "0.8rem" }}>
+              No comments yet. Be the first to share your thoughts!
+            </p>
+          )}
+        </div>
+
+        <div className="lumina-codex__footer">
+          <span className="slide-indicator" style={{ cursor: "pointer" }} onClick={onBack}>
+            ← Back to Gallery
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// ─────────────────────────────────────────────────────────────
+// GLAVNA KOMPONENTA
+// ─────────────────────────────────────────────────────────────
+
+const Gallery = observer(() => {
+  const [activeBuildingId, setActiveBuildingId] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get("building");
+  });
+
+  const openBuilding = (id) => {
+    const url = new URL(window.location.href);
+    url.searchParams.set("building", id);
+    window.history.pushState({}, "", url);
+    setActiveBuildingId(id);
+  };
+
+  const backToList = () => {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("building");
+    window.history.pushState({}, "", url);
+    setActiveBuildingId(null);
+  };
+
+  return (
+    <div onContextMenu={(e) => e.preventDefault()} style={{ width: "100vw", height: "100vh" }}>
+      <Head>
+        <title>Digital Art Gallery</title>
+      </Head>
+
+      <UniverseBackdrop />
+
+      <section className="lumina-codex">
+        <div className="lumina-codex__projector" />
+
+        {activeBuildingId ? (
+          <GalleryDetail buildingId={activeBuildingId} onBack={backToList} />
+        ) : (
+          <GalleryList onOpen={openBuilding} />
+        )}
+      </section>
+    </div>
+  );
+});
+
+Gallery.layout = (page) => <MainLayout children={page} />;
+export default Gallery;
+
+
+================================================================================
+FILE: GalleryController.php
+================================================================================
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Models\Building;
+use App\Models\Voxel;
+use App\Services\LightService;
+use App\Services\NotificationService;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+
+class GalleryController extends Controller
+{
+    public function __construct(private LightService $light)
+    {
+    }
+
+    /**
+     * Lista objavljenih izgradnji za javnu galeriju (samo pregled, ne editiranje).
+     */
+    public function index(Request $request)
+    {
+        $buildings = Building::query()
+            ->with('user:id,username')
+            ->orderByDesc('published_at')
+            ->paginate(12);
+
+        return response()->json($buildings);
+    }
+
+    /**
+     * Detalj jedne izgradnje - voxel podaci za render + komentari.
+     */
+    public function show(Building $building)
+    {
+        $building->load(['user:id,username', 'comments.user:id,username']);
+
+        return response()->json([
+            'building'          => $building,
+            'my_rating'         => optional(
+                $building->ratings()->where('user_id', auth()->id())->first()
+            )->rating,
+            'has_contributed'   => $building->hasContributionFrom(auth()->user()),
+        ]);
+    }
+
+    /**
+     * Objavi trenutno stanje privatnog voxel prostora kao novu izgradnju u galeriji.
+     * Ovo je SNAPSHOT - kasnije izmjene u privatnom builderu ne diraju objavljenu kopiju.
+     */
+    public function publish(Request $request)
+    {
+        $validated = $request->validate([
+            'planet_id' => ['required', 'string'],
+            'title'     => ['required', 'string', 'max:100'],
+        ]);
+
+        $user = auth()->user();
+
+        $voxel = Voxel::where('user_id', $user->id)
+            ->where('planet_id', $validated['planet_id'])
+            ->first();
+
+        if (!$voxel || empty($voxel->data)) {
+            return response()->json([
+                'message' => 'You have nothing built in this space to publish.',
+            ], 422);
+        }
+
+        // Same layout as your latest publish? Don't create a duplicate.
+        $latest = Building::where('user_id', $user->id)
+            ->where('planet_id', $validated['planet_id'])
+            ->latest('published_at')
+            ->first();
+
+        if ($latest && $latest->voxel_data == $voxel->data) {
+            return response()->json([
+                'message' => 'This build is already published. Change something first.',
+            ], 422);
+        }
+
+        // The Light bonus is for sharing, not for repeating: once per 24h.
+        $alreadyRewardedToday = Building::where('user_id', $user->id)
+            ->where('published_at', '>=', now()->subDay())
+            ->exists();
+
+        $building = Building::create([
+            'user_id'      => $user->id,
+            'planet_id'    => $validated['planet_id'],
+            'title'        => $validated['title'],
+            'voxel_data'   => $voxel->data,
+            'block_count'  => count($voxel->data),
+            'published_at' => now(),
+        ]);
+
+        // Malen Active Light bonus za objavu - potiče dijeljenje u galeriji
+        // (max. jednom u 24h; inače bi se Light mogao farmati ponovnim objavama)
+        if (! $alreadyRewardedToday) {
+            $this->light->award(
+                user: $user,
+                type: 'active',
+                amount: 10,
+                source: "building:published:{$building->id}",
+                expiresAt: now()->addDays(30),
+            );
+        }
+
+        // Self-notifikacija - ovo je vizualna potvrda objave (zvončić +
+        // recentNotifications preko HandleInertiaRequests share-a)
+        NotificationService::create(
+            user: $user,
+            type: 'building_published',
+            title: 'Published to Gallery',
+            message: "\"{$building->title}\" is now live in the Digital Art Gallery.",
+            actionUrl: "/galaxy/art-galaxy/digital-canvas/gallery?building={$building->id}",
+            metadata: ['building_id' => $building->id],
+        );
+
+        return response()->json($building, 201);
+    }
+
+    /**
+     * Contribute-with-light: NE oduzima Light contributoru (Light je netransferabilan).
+     * Umjesto toga generira nov Active Light za creatora, kao nagradu za podršku
+     * zajednice - i mali bonus contributoru za sudjelovanje.
+     */
+    public function contribute(Building $building)
+    {
+        $contributor = auth()->user();
+
+        if ($building->user_id === $contributor->id) {
+            return response()->json(['message' => 'You cannot contribute to your own building.'], 422);
+        }
+
+        if ($building->hasContributionFrom($contributor)) {
+            return response()->json(['message' => 'You have already contributed to this building.'], 422);
+        }
+
+        $creatorAward     = 15;
+        $contributorAward = 3;
+
+        DB::transaction(function () use ($building, $contributor, $creatorAward, $contributorAward) {
+            $building->contributions()->create([
+                'user_id' => $contributor->id,
+                'amount'  => $creatorAward,
+            ]);
+
+            $building->increment('light_received', $creatorAward);
+
+            $this->light->award(
+                user: $building->user,
+                type: 'active',
+                amount: $creatorAward,
+                source: "building:contribution:{$building->id}",
+                expiresAt: now()->addDays(30),
+            );
+
+            $this->light->award(
+                user: $contributor,
+                type: 'active',
+                amount: $contributorAward,
+                source: "building:contributed_to:{$building->id}",
+                expiresAt: now()->addDays(30),
+            );
+        });
+
+        NotificationService::lightEarned(
+            user: $building->user,
+            amount: $creatorAward,
+            source: "a contribution to \"{$building->title}\"",
+        );
+
+        return response()->json(['message' => 'Thank you for your support!']);
+    }
+
+    public function comment(Request $request, Building $building)
+    {
+        $validated = $request->validate([
+            'body' => ['required', 'string', 'min:1', 'max:500'],
+        ]);
+
+        $comment = $building->comments()->create([
+            'user_id' => auth()->id(),
+            'body'    => $validated['body'],
+        ]);
+
+        $building->increment('comment_count');
+
+        if ($building->user_id !== auth()->id()) {
+            $commenterName = $comment->user->username ?? auth()->user()->username;
+
+            NotificationService::create(
+                user: $building->user,
+                type: 'comment',
+                title: 'New comment',
+                message: "{$commenterName} commented on \"{$building->title}\"",
+                actionUrl: "/galaxy/art-galaxy/digital-canvas/gallery?building={$building->id}",
+                metadata: ['building_id' => $building->id, 'comment_id' => $comment->id],
+            );
+        }
+
+        return response()->json($comment->load('user:id,username'), 201);
+    }
+
+    public function rate(Request $request, Building $building)
+    {
+        $validated = $request->validate([
+            'rating' => ['required', 'integer', 'min:1', 'max:5'],
+        ]);
+
+        if ($building->user_id === auth()->id()) {
+            return response()->json(['message' => 'You cannot rate your own building.'], 422);
+        }
+
+        DB::transaction(function () use ($building, $validated) {
+            $building->ratings()->updateOrCreate(
+                ['user_id' => auth()->id()],
+                ['rating' => $validated['rating']]
+            );
+
+            // Rekalkulacija prosjeka - ratings tablica je uvijek izvor istine,
+            // building.rating_average/count su samo cache za brzi prikaz u galeriji.
+            $stats = $building->ratings()
+                ->selectRaw('AVG(rating) as avg_rating, COUNT(*) as total')
+                ->first();
+
+            $building->update([
+                'rating_average' => round($stats->avg_rating, 2),
+                'rating_count'   => $stats->total,
+            ]);
+        });
+
+        return response()->json(['message' => 'Rating saved.']);
+    }
+}
+
+
+================================================================================
+FILE: archetypes.js
+================================================================================
+// resources/js/city/generator/archetypes.js
+//
+// PURE LOGIC. Data-driven archetype configs (same idea as the base44 file):
+//   body(ctx, rng)    -> Part     the main structure (sets part.meta.topW/topD)
+//   anchors(ctx, meta)-> object   where each of the 5 slots attaches
+// plus 5 slots x 4 variants (BASE, WING, TOWER, CROWN, ACCENT), shared by
+// every archetype and adapted through ctx (round or boxy, size, tier).
+//
+// ctx = { w, d, h, tier, round, r, hx, hz }
+//   r  = max(w, d) / 2           hx / hz = half extents of the body at the base
+//
+// Every part is built from its OWN rng stream (see index.js), so changing the
+// variant of one slot never changes how another slot looks.
+
+import { Part, clamp } from "./parts.js";
+
+const TAU = Math.PI * 2;
+const SIDES = [-1, 1];
+
+/* =====================================================================
+ * 1. HABITAT TOWER  (ported from the base44 prototype)
+ * ===================================================================== */
+
+function habitatBody(ctx, rng) {
+  const b = new Part();
+  const { w, d, h, tier } = ctx;
+  const bw = w - 0.5;
+  const bd = d - 0.5;
+  const floors = Math.min(9, Math.max(3, Math.round(h / 2.4) + (tier >= 4 ? 1 : 0)));
+  const fh = h / floors;
+  const taper = rng.float(0.06, 0.22);
+
+  for (const sx of SIDES) {
+    for (const sz of SIDES) {
+      b.box("lightMetal", 0.3, h, 0.3, sx * (bw / 2 - 0.15), 0, sz * (bd / 2 - 0.15));
+    }
+  }
+  b.box("panel", bw * 0.44, h, bd * 0.44, 0, 0, 0);
+
+  for (let i = 0; i < floors; i += 1) {
+    const y0 = i * fh;
+    const k = 1 - taper * (i / Math.max(1, floors - 1));
+    const fw = bw * k;
+    const fd = bd * k;
+    b.box("glass", fw - 0.24, fh - 0.34, fd - 0.24, 0, y0 + 0.12, 0);
+    b.box("hull", fw, 0.28, fd, 0, y0 + fh - 0.3, 0);
+    b.box("emissiveA", fw * 0.82, 0.09, 0.1, 0, y0 + fh - 0.44, fd / 2 - 0.06);
+    b.box("emissiveA", fw * 0.82, 0.09, 0.1, 0, y0 + fh - 0.44, -(fd / 2 - 0.06));
+
+    if (tier >= 2) {
+      const cols = Math.max(2, Math.round(fw / 0.75));
+      for (let c = 0; c < cols; c += 1) {
+        if (!rng.bool(0.55)) continue;
+        const px = -fw / 2 + 0.38 + c * ((fw - 0.76) / Math.max(1, cols - 1));
+        b.box("emissiveB", 0.24, fh * 0.22, 0.06, px, y0 + fh * 0.36, fd / 2 - 0.02);
+      }
+    }
+    if (tier >= 3) {
+      b.box("lightMetal", 0.06, fh * 0.7, 0.06, fw / 2 - 0.06, y0 + 0.25, (bd / 2) * k - 0.06);
+    }
+  }
+
+  b.box("hull", bw, 0.25, bd, 0, h - 0.25, 0);
+  b.meta = { topW: bw, topD: bd };
+  return b;
+}
+
+/* =====================================================================
+ * 2. REACTOR CORE  (octagonal shell around a glowing column)
+ * ===================================================================== */
+
+function reactorBody(ctx) {
+  const b = new Part();
+  const { h, tier, r } = ctx;
+  const R = r * 0.86; // pillar radius
+  const step = TAU / 8;
+  const panelW = 2 * R * Math.sin(Math.PI / 8) - 0.22;
+
+  b.disc("panel", r * 0.78, h, 0, 0, 0, 8); // inner shell
+  b.disc("emissiveA", r * 0.34, h * 0.9, 0, 0.5, 0, 12); // the glowing core
+
+  for (let i = 0; i < 8; i += 1) {
+    const a = i * step;
+    b.boxC("lightMetal", 0.3, h, 0.3, Math.sin(a) * R, h / 2, Math.cos(a) * R, 0, a, 0);
+    const m = a + step / 2; // glass between two pillars
+    b.boxC("glass", panelW, h * 0.86, 0.1, Math.sin(m) * R * 0.924, h / 2, Math.cos(m) * R * 0.924, 0, m, 0);
+  }
+
+  const rings = 2 + Math.floor(tier / 2);
+  for (let i = 0; i < rings; i += 1) {
+    const y = (h * (i + 1)) / (rings + 1);
+    b.disc("hull", r * 0.98, 0.34, 0, y, 0, 8);
+    b.disc("emissiveB", r * 0.99, 0.07, 0, y + 0.34, 0, 8);
+  }
+
+  b.disc("hull", r * 0.96, 0.4, 0, h - 0.4, 0, 8);
+  b.disc("panel", r * 0.5, 0.25, 0, h, 0, 8);
+  b.disc("emissiveA", r * 0.34, 0.1, 0, h + 0.25, 0, 12);
+
+  b.meta = { topW: r * 1.1, topD: r * 1.1 };
+  return b;
+}
+
+/* =====================================================================
+ * 3. DATA SPIRE  (slender stepped needle with light strips)
+ * ===================================================================== */
+
+function spireBody(ctx, rng) {
+  const b = new Part();
+  const { w, d, h, tier } = ctx;
+  const n = 5 + tier; // sections
+  const sh = h / n;
+  const shrink = 0.5;
+
+  for (let i = 0; i < n; i += 1) {
+    const y0 = i * sh;
+    const k = 1 - shrink * (i / (n - 1));
+    const sw = w * k;
+    const sd = d * k;
+    const stripH = sh - 0.55;
+    const yMid = y0 + sh / 2 - 0.06;
+
+    b.bar("hull", sw, sh - 0.12, sd, 0, y0, 0);
+    b.bar("lightMetal", sw + 0.14, 0.12, sd + 0.14, 0, y0 + sh - 0.12, 0);
+
+    for (const s of SIDES) {
+      b.boxC("emissiveB", 0.07, stripH, 0.05, s * sw * 0.28, yMid, sd / 2 + 0.02);
+      b.boxC("emissiveB", 0.07, stripH, 0.05, s * sw * 0.28, yMid, -(sd / 2 + 0.02));
+      b.boxC("emissiveB", 0.05, stripH, 0.07, sw / 2 + 0.02, yMid, s * sd * 0.28);
+      b.boxC("emissiveB", 0.05, stripH, 0.07, -(sw / 2 + 0.02), yMid, s * sd * 0.28);
+    }
+
+    if (tier >= 3 && rng.bool(0.5)) {
+      b.boxC("glass", sw * 0.7, 0.5, sd + 0.04, 0, y0 + sh * 0.5, 0);
+    }
+  }
+
+  b.meta = { topW: w * (1 - shrink), topD: d * (1 - shrink) };
+  return b;
+}
+
+/* =====================================================================
+ * Anchors (default: slots attach at ground / roof, sized to the body)
+ * ===================================================================== */
+
+function defaultAnchors(ctx, meta) {
+  const top = meta || { topW: ctx.w, topD: ctx.d };
+  return {
+    BASE: { pos: [0, 0, 0], w: ctx.w, d: ctx.d },
+    WING: { pos: [0, 0, 0], w: ctx.w, d: ctx.d },
+    TOWER: { pos: [0, 0, 0], w: ctx.w, d: ctx.d },
+    CROWN: { pos: [0, ctx.h, 0], w: top.topW, d: top.topD },
+    ACCENT: { pos: [0, ctx.h, 0], w: top.topW, d: top.topD },
+  };
+}
+
+/* =====================================================================
+ * Archetype table
+ * ===================================================================== */
+
+export const ARCHETYPES = {
+  habitat: {
+    id: "habitat",
+    name: "Habitat Tower",
+    tagline: "Stacked living decks with glowing floors",
+    icon: "building",
+    round: false,
+    square: false,
+    footprint: { w: [3.5, 5], d: [3.5, 5] },
+    height: [9, 17],
+    body: habitatBody,
+    anchors: defaultAnchors,
+  },
+  reactor: {
+    id: "reactor",
+    name: "Reactor Core",
+    tagline: "Octagonal shell around a glowing core",
+    icon: "atom",
+    round: true,
+    square: true,
+    footprint: { w: [4, 5.5], d: [4, 5.5] },
+    height: [8, 14],
+    body: reactorBody,
+    anchors: defaultAnchors,
+  },
+  spire: {
+    id: "spire",
+    name: "Data Spire",
+    tagline: "A slender needle ringed with light",
+    icon: "radio",
+    round: false,
+    square: false,
+    footprint: { w: [2.5, 3.5], d: [2.5, 3.5] },
+    height: [16, 30],
+    body: spireBody,
+    anchors: defaultAnchors,
+  },
+};
+
+export const ARCHETYPE_IDS = Object.keys(ARCHETYPES);
+
+/* =====================================================================
+ * SLOTS: 5 slots x 4 variants. Each: (ctx, a, rng) -> Part
+ * `a` is the slot anchor ({ pos, w, d }).
+ * ===================================================================== */
+
+/* ---------- BASE: podium under the building ---------- */
+
+const BASE = {
+  // A: podium with glowing edge
+  A(ctx) {
+    const b = new Part();
+    const W = ctx.hx * 2 + 1.6;
+    const D = ctx.hz * 2 + 1.6;
+    const rr = ctx.r + 0.9;
+    if (ctx.round) {
+      b.disc("hull", rr, 0.5, 0, 0, 0, 16);
+      b.disc("panel", rr - 0.5, 0.35, 0, 0.5, 0, 16);
+      b.torus("emissiveA", rr - 0.05, 0.04, 0, 0.52, 0);
+    } else {
+      b.bar("hull", W, 0.5, D, 0, 0, 0);
+      b.bar("panel", W - 0.9, 0.35, D - 0.9, 0, 0.5, 0);
+      b.boxC("emissiveA", W * 0.92, 0.07, 0.07, 0, 0.42, D / 2 + 0.02);
+      b.boxC("emissiveA", W * 0.92, 0.07, 0.07, 0, 0.42, -(D / 2 + 0.02));
+    }
+    return b;
+  },
+
+  // B: stepped plinth with an entrance glow
+  B(ctx) {
+    const b = new Part();
+    const W = ctx.hx * 2 + 1.8;
+    const D = ctx.hz * 2 + 1.8;
+    const rr = ctx.r + 1.0;
+    for (let i = 0; i < 3; i += 1) {
+      const y0 = i * 0.28;
+      if (ctx.round) b.disc(i === 1 ? "panel" : "hull", rr - i * 0.5, 0.28, 0, y0, 0, 16);
+      else b.bar(i === 1 ? "panel" : "hull", W - i * 0.9, 0.28, D - i * 0.9, 0, y0, 0);
+    }
+    const zf = ctx.round ? rr : D / 2;
+    b.boxC("emissiveA", 1.2, 0.5, 0.06, 0, 0.26, zf + 0.02);
+    return b;
+  },
+
+  // C: low slab on four glowing pylons
+  C(ctx) {
+    const b = new Part();
+    const W = ctx.hx * 2 + 1.6;
+    const D = ctx.hz * 2 + 1.6;
+    const rr = ctx.r + 0.9;
+    if (ctx.round) b.disc("panel", rr, 0.3, 0, 0, 0, 16);
+    else b.bar("panel", W, 0.3, D, 0, 0, 0);
+
+    const spots = ctx.round
+      ? [0, 1, 2, 3].map((i) => [Math.sin((i * TAU) / 4 + Math.PI / 4) * (rr - 0.3), Math.cos((i * TAU) / 4 + Math.PI / 4) * (rr - 0.3)])
+      : SIDES.flatMap((sx) => SIDES.map((sz) => [sx * (W / 2 - 0.25), sz * (D / 2 - 0.25)]));
+    for (const [x, z] of spots) {
+      b.bar("lightMetal", 0.35, 1.1, 0.35, x, 0, z);
+      b.boxC("emissiveB", 0.42, 0.08, 0.42, x, 1.14, z);
+    }
+    return b;
+  },
+
+  // D: wide ring platform
+  D(ctx) {
+    const b = new Part();
+    const rr = ctx.r + 1.2;
+    b.disc("hull", rr + 0.1, 0.35, 0, 0, 0, 20);
+    b.torus("emissiveA", rr, 0.05, 0, 0.37, 0);
+    b.disc("panel", rr - 0.5, 0.2, 0, 0.35, 0, 20);
+    return b;
+  },
+};
+
+/* ---------- WING: annexes / outriggers on both sides ---------- */
+
+const WING = {
+  // A: annex blocks
+  A(ctx) {
+    const b = new Part();
+    const sx = ctx.hx;
+    const dp = ctx.round ? ctx.r * 1.1 : ctx.hz * 1.2;
+    const wh = clamp(ctx.h * 0.32, 2.5, 7);
+    for (const s of SIDES) {
+      const x = s * (sx + 0.5);
+      b.bar("panel", 1.2, wh, dp, x, 0, 0);
+      b.boxC("glass", 0.08, wh * 0.7, dp * 0.7, s * (sx + 1.12), wh * 0.5, 0);
+      b.bar("hull", 1.3, 0.22, dp + 0.1, x, wh, 0);
+      b.boxC("emissiveB", 1.0, 0.07, 0.07, x, wh + 0.26, dp / 2);
+      if (ctx.tier >= 3) {
+        b.bar("panel", 0.9, wh * 0.5, dp * 0.8, s * (sx + 0.35), wh + 0.22, 0);
+        b.boxC("emissiveA", 0.07, wh * 0.3, 0.07, s * (sx + 0.82), wh + 0.22 + wh * 0.25, dp * 0.4);
+      }
+    }
+    return b;
+  },
+
+  // B: outriggers (beams with glowing tips)
+  B(ctx) {
+    const b = new Part();
+    const sx = ctx.hx;
+    const levels = ctx.tier >= 3 ? [0.3, 0.55, 0.8] : [0.4, 0.7];
+    for (const s of SIDES) {
+      for (const f of levels) {
+        const y = ctx.h * f;
+        b.boxC("lightMetal", 1.9, 0.12, 0.12, s * (sx + 0.95), y, 0);
+        b.boxC("emissiveB", 0.16, 0.16, 0.16, s * (sx + 1.9), y, 0);
+        b.boxC("lightMetal", 0.08, 0.9, 0.08, s * (sx + 1.6), y - 0.45, 0);
+      }
+    }
+    return b;
+  },
+
+  // C: tall tilted fins
+  C(ctx) {
+    const b = new Part();
+    const sx = ctx.hx;
+    const dp = ctx.round ? ctx.r * 1.1 : ctx.hz * 1.4;
+    const fh = ctx.h * 0.55;
+    for (const s of SIDES) {
+      b.boxC("hull", 0.2, fh, dp, s * (sx + 0.35), fh / 2, 0, 0, 0, -s * 0.1);
+      b.boxC("emissiveA", 0.05, fh * 0.92, 0.07, s * (sx + 0.4), fh / 2, dp / 2 + 0.02, 0, 0, -s * 0.1);
+      b.boxC("emissiveA", 0.05, fh * 0.92, 0.07, s * (sx + 0.4), fh / 2, -(dp / 2 + 0.02), 0, 0, -s * 0.1);
+    }
+    return b;
+  },
+
+  // D: solar arrays on arms
+  D(ctx) {
+    const b = new Part();
+    const sx = ctx.hx;
+    const y = ctx.h * 0.5;
+    for (const s of SIDES) {
+      b.boxC("lightMetal", 1.6, 0.08, 0.08, s * (sx + 0.8), y, 0);
+      b.boxC("glass", 1.8, 0.05, 1.4, s * (sx + 2.0), y + 0.08, 0, 0, 0, s * 0.12);
+      b.boxC("emissiveB", 1.9, 0.03, 0.05, s * (sx + 2.0), y + 0.1, 0.72, 0, 0, s * 0.12);
+      b.boxC("emissiveB", 1.9, 0.03, 0.05, s * (sx + 2.0), y + 0.1, -0.72, 0, 0, s * 0.12);
+    }
+    return b;
+  },
+};
+
+/* ---------- TOWER: secondary structure behind the main body ---------- */
+
+function towerSize(ctx, rng, gap = 0.15) {
+  // capped so it stays a SECONDARY structure even next to a 30-unit spire
+  const th = clamp(ctx.h * rng.float(0.5, 0.75), 4, Math.min(ctx.h * 0.85, 14));
+  const tw = rng.float(1.2, 1.8);
+  const tx = rng.float(-0.6, 0.6);
+  const tz = -(ctx.hz + tw / 2 + gap);
+  return { th, tw, tx, tz };
+}
+
+const TOWER = {
+  // A: slim twin tower with glass bands
+  A(ctx, a, rng) {
+    const b = new Part();
+    const { th, tw, tx, tz } = towerSize(ctx, rng);
+    b.bar("hull", tw, th, tw, tx, 0, tz);
+    for (const f of [0.25, 0.5, 0.75]) {
+      b.boxC("glass", tw - 0.2, 0.5, tw + 0.04, tx, th * f, tz);
+    }
+    b.boxC("emissiveA", tw + 0.1, 0.08, tw + 0.1, tx, th, tz);
+    b.bar("panel", tw * 0.6, 0.35, tw * 0.6, tx, th, tz);
+    return b;
+  },
+
+  // B: cylindrical silo with glowing bands
+  B(ctx, a, rng) {
+    const b = new Part();
+    const { th, tw, tx, tz } = towerSize(ctx, rng);
+    const tr = tw / 2 + 0.1;
+    b.disc("panel", tr, th, tx, 0, tz, 10);
+    for (const f of [0.25, 0.5, 0.75]) {
+      b.torus("emissiveB", tr + 0.02, 0.05, tx, th * f, tz);
+    }
+    b.disc("hull", tr + 0.08, 0.3, tx, th, tz, 10);
+    return b;
+  },
+
+  // C: stepped tower with a beacon
+  C(ctx, a, rng) {
+    const b = new Part();
+    const { th, tw, tx, tz } = towerSize(ctx, rng);
+    b.bar("hull", tw, th, tw, tx, 0, tz);
+    b.bar("panel", tw * 0.7, th * 0.35, tw * 0.7, tx, th, tz);
+    b.boxC("emissiveB", tw + 0.06, 0.07, tw + 0.06, tx, th * 0.6, tz);
+    b.sphere("emissiveA", 0.16, tx, th * 1.35 + 0.2, tz);
+    return b;
+  },
+
+  // D: pylon connected to the body by a skybridge
+  D(ctx, a, rng) {
+    const b = new Part();
+    const gap = 1.4;
+    const { th, tw, tx, tz } = towerSize(ctx, rng, gap);
+    b.taper("lightMetal", tw * 0.55, 0.45, th, tx, 0, tz, 8);
+    b.disc("emissiveA", tw * 0.16, th * 0.9, tx, 0.2, tz, 8);
+    const y = th * 0.55;
+    const zc = -(ctx.hz + gap / 2);
+    b.boxC("lightMetal", 0.55, 0.2, gap + 0.5, tx, y, zc);
+    b.boxC("emissiveB", 0.3, 0.05, gap + 0.3, tx, y - 0.13, zc);
+    return b;
+  },
+};
+
+/* ---------- CROWN: roof treatment ---------- */
+
+const CROWN = {
+  // A: ring crown
+  A(ctx, a) {
+    const b = new Part();
+    const y = a.pos[1];
+    const rt = Math.max(a.w, a.d) / 2;
+    b.bar("hull", a.w + 0.3, 0.3, a.d + 0.3, 0, y, 0);
+    b.torus("emissiveA", rt * 1.1 + 0.1, 0.06, 0, y + 0.55, 0);
+    for (const sx of SIDES) {
+      for (const sz of SIDES) {
+        b.bar("lightMetal", 0.08, 0.55, 0.08, sx * rt * 0.78, y + 0.3, sz * rt * 0.78);
+      }
+    }
+    if (ctx.tier >= 4) b.torus("emissiveB", rt * 0.8, 0.045, 0, y + 0.9, 0);
+    return b;
+  },
+
+  // B: tiered cap with a beacon
+  B(ctx, a) {
+    const b = new Part();
+    const y = a.pos[1];
+    b.bar("panel", a.w * 0.7, 0.55, a.d * 0.7, 0, y, 0);
+    b.bar("hull", a.w * 0.4, 0.5, a.d * 0.4, 0, y + 0.55, 0);
+    b.sphere("emissiveA", 0.2, 0, y + 1.3, 0);
+    return b;
+  },
+
+  // C: dish array
+  C(ctx, a, rng) {
+    const b = new Part();
+    const y = a.pos[1];
+    const rt = Math.max(a.w, a.d) / 2;
+    const n = 1 + (ctx.tier >= 3 ? 1 : 0) + (ctx.tier >= 5 ? 1 : 0);
+    const off = rng.float(0, TAU);
+    for (let i = 0; i < n; i += 1) {
+      const ang = off + (i * TAU) / n;
+      const x = n === 1 ? 0 : Math.sin(ang) * rt * 0.5;
+      const z = n === 1 ? 0 : Math.cos(ang) * rt * 0.5;
+      b.disc("lightMetal", 0.07, 0.5, x, y, z, 6);
+      b.taper("lightMetal", 0.18, 2.6, 0.28, x, y + 0.5, z, 10);
+      b.sphere("emissiveA", 0.08, x, y + 0.82, z);
+    }
+    return b;
+  },
+
+  // D: crown of spikes
+  D(ctx, a, rng) {
+    const b = new Part();
+    const y = a.pos[1];
+    const rt = Math.max(a.w, a.d) / 2;
+    const n = ctx.tier >= 3 ? 6 : 4;
+    for (let i = 0; i < n; i += 1) {
+      const ang = (i * TAU) / n;
+      const sh = rng.float(1.2, 2.2);
+      const x = Math.sin(ang) * rt * 0.8;
+      const z = Math.cos(ang) * rt * 0.8;
+      b.taper("lightMetal", 0.14, 0.12, sh, x, y, z, 6);
+      b.sphere("emissiveA", 0.07, x, y + sh, z, 8);
+    }
+    b.taper("hull", 0.25, 0.2, 2.4, 0, y, 0, 6);
+    b.sphere("emissiveB", 0.1, 0, y + 2.4, 0, 8);
+    return b;
+  },
+};
+
+/* ---------- ACCENT: antennas, holo rings, pipes, beacons ---------- */
+
+const ACCENT = {
+  // A: antenna mast
+  A(ctx, a) {
+    const b = new Part();
+    const y = a.pos[1] + 0.6;
+    const mh = 2.5 + ctx.tier * 0.9;
+    b.disc("lightMetal", 0.05, mh, 0, y, 0, 6);
+    b.boxC("lightMetal", 0.7, 0.05, 0.05, 0, y + mh * 0.55, 0);
+    b.boxC("lightMetal", 0.45, 0.05, 0.05, 0, y + mh * 0.78, 0, 0, Math.PI / 2, 0);
+    b.sphere("emissiveA", 0.1, 0, y + mh + 0.05, 0, 8);
+    return b;
+  },
+
+  // B: floating holo rings around the building
+  B(ctx) {
+    const b = new Part();
+    const n = 1 + (ctx.tier >= 3 ? 1 : 0) + (ctx.tier >= 5 ? 1 : 0);
+    for (let i = 0; i < n; i += 1) {
+      const y = Math.min(ctx.h * 0.95, ctx.h * (0.5 + 0.17 * i));
+      const radius = ctx.r * 1.5 + 0.5 + i * 0.2;
+      b.torus("emissiveA", radius, 0.05, 0, y, 0);
+      b.torus("emissiveB", radius + 0.12, 0.025, 0, y + 0.08, 0, Math.PI / 2 + 0.08);
+    }
+    return b;
+  },
+
+  // C: pipes with glowing bands
+  C(ctx) {
+    const b = new Part();
+    const px = ctx.round ? ctx.r * 0.7 : ctx.hx + 0.2;
+    const pz = ctx.round ? ctx.r * 0.7 : ctx.hz + 0.2;
+    for (let k = 0; k < 2; k += 1) {
+      const ph = ctx.h * (0.85 - 0.15 * k);
+      b.disc("lightMetal", 0.11, ph, px + 0.3 * k, 0, pz, 8);
+      for (const f of [0.25, 0.5, 0.75]) {
+        b.disc("emissiveB", 0.13, 0.1, px + 0.3 * k, ph * f, pz, 8);
+      }
+    }
+    return b;
+  },
+
+  // D: beacon array along an edge
+  D(ctx) {
+    const b = new Part();
+    const px = ctx.round ? ctx.r * 0.7 : ctx.hx + 0.1;
+    const pz = ctx.round ? ctx.r * 0.7 : ctx.hz + 0.1;
+    const n = 3 + ctx.tier;
+    b.disc("lightMetal", 0.03, ctx.h, px, 0, pz, 6);
+    for (let i = 0; i < n; i += 1) {
+      b.sphere(i % 2 ? "emissiveB" : "emissiveA", 0.1, px, (ctx.h * (i + 1)) / (n + 1), pz, 8);
+    }
+    b.sphere("emissiveA", 0.18, px, ctx.h + 0.3, pz, 8);
+    return b;
+  },
+};
+
+export const SLOT_BUILDERS = { BASE, WING, TOWER, CROWN, ACCENT };
+
+
+================================================================================
+FILE: buildGeometry.js
+================================================================================
+// resources/js/city/generator/buildGeometry.js   (CLIENT ONLY: imports three)
+//
+// Turns a Part (plain primitive records) into ONE merged BufferGeometry per
+// material: a whole building = at most 6 draw calls, however many primitives.
+// Shared unit geometries (box / cyl / taper / sph) are never handed to the GPU
+// directly: each item is cloned and baked with its matrix, so disposing a
+// building is safe.
+//
+// CHANGE vs previous version: torus geometries are NOT cached. A torus key is
+// ["tor", radius, tube] and radius is a float derived from each building's
+// size, so caching it created a new never-freed geometry for almost every
+// building (210 distinct keys across 2,250 test buildings, growing forever in
+// a city). Tori are cheap, so they are now built per item and disposed right
+// after the merge. Everything else still shares one unit geometry.
+
+import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+
+const UNIT = new Map(); // only for geometries with a small, fixed key space
+
+function createUnit(g) {
+  switch (g[0]) {
+    case "box": return new THREE.BoxGeometry(1, 1, 1);
+    case "cyl": return new THREE.CylinderGeometry(0.5, 0.5, 1, g[1], 1, false);
+    case "taper": return new THREE.CylinderGeometry(0.5 * g[2], 0.5, 1, g[1], 1, false);
+    case "sph": return new THREE.SphereGeometry(0.5, g[1], Math.max(6, Math.round(g[1] * 0.6)));
+    case "tor": return new THREE.TorusGeometry(g[1], g[2], 6, 26);
+    default: throw new Error(`Unknown geometry ${g.join("|")}`);
+  }
+}
+
+// Returns a fresh geometry the caller owns (and must dispose).
+function ownedGeometry(g) {
+  if (g[0] === "tor") return createUnit(g);
+
+  const key = g.join("|");
+  let unit = UNIT.get(key);
+  if (!unit) {
+    unit = createUnit(g);
+    UNIT.set(key, unit);
+  }
+  return unit.clone();
+}
+
+const _m = new THREE.Matrix4();
+
+/** @returns {Record<string, THREE.BufferGeometry>} keyed by material key */
+export function buildGeometries(part) {
+  const byMat = {};
+  for (const it of part.items) (byMat[it.mat] ||= []).push(it);
+
+  const out = {};
+  for (const [mat, items] of Object.entries(byMat)) {
+    const geos = items.map((it) => {
+      const geo = ownedGeometry(it.g);
+      geo.applyMatrix4(_m.fromArray(it.m));
+      return geo;
+    });
+    const merged = mergeGeometries(geos, false);
+    geos.forEach((g) => g.dispose());
+
+    // mergeGeometries returns null if attributes don't match; skip rather than
+    // hand <mesh> a null geometry.
+    if (merged) out[mat] = merged;
+  }
+  return out;
+}
+
+
+================================================================================
+FILE: index.js
+================================================================================
+// resources/js/city/generator/index.js
+//
+// PURE LOGIC (no three.js). The one entry point you need:
+//
+//   const gen = generateBuilding({
+//     archetype: "habitat",        // "habitat" | "reactor" | "spire"
+//     seed: "lightverse-01",       // string or number
+//     tier: 3,                     // 1..5
+//     palette: "cyan-void",        // see palettes.js (render concern only)
+//     selections: { BASE: "auto", WING: "B", ... }   // "auto" | "A".."D"
+//   });
+//   gen.part       -> Part (primitives; buildGeometry.js merges them)
+//   gen.footprint  -> { w, d } ground-level size (use for lot placement)
+//   gen.extent     -> { w, d } full horizontal size incl. floating rings/wings
+//   gen.height     -> number
+//
+// A building is fully described by that small JSON descriptor, so it can be
+// stored in the database, shared in the gallery and regenerated identically
+// on every machine.
+
+import { Part, clamp, lerp, snap } from "./parts.js";
+import { makeRng } from "./prng.js";
+import { ARCHETYPES, ARCHETYPE_IDS, SLOT_BUILDERS } from "./archetypes.js";
+import { PALETTES, PALETTE_IDS, getPalette } from "./palettes.js";
+
+export { ARCHETYPES, ARCHETYPE_IDS, PALETTES, PALETTE_IDS, getPalette };
+
+export const SLOTS = ["BASE", "WING", "TOWER", "CROWN", "ACCENT"];
+export const VARIANTS = ["A", "B", "C", "D"];
+export const TIERS = [1, 2, 3, 4, 5];
+export const DEFAULT_SELECTIONS = { BASE: "auto", WING: "auto", TOWER: "auto", CROWN: "auto", ACCENT: "auto" };
+export const MATERIAL_KEYS = ["hull", "panel", "glass", "emissiveA", "emissiveB", "lightMetal"];
+
+export function getArchetype(id) {
+  return ARCHETYPES[id] || ARCHETYPES[ARCHETYPE_IDS[0]];
+}
+
+export function getArchetypeList() {
+  return ARCHETYPE_IDS.map((id) => {
+    const def = ARCHETYPES[id];
+    return { id, name: def.name, tagline: def.tagline, icon: def.icon, footprint: def.footprint, height: def.height };
+  });
+}
+
+// "Auto" picks a deterministic variant per slot from its OWN stream, so
+// changing one slot's selection never perturbs another slot.
+export function resolveSelections({ archetype, seed, selections = {} }) {
+  const def = getArchetype(archetype);
+  const out = {};
+  for (const slot of SLOTS) {
+    const chosen = selections?.[slot];
+    if (chosen && VARIANTS.includes(chosen)) {
+      out[slot] = chosen;
+    } else {
+      const rng = makeRng(seed, def.id, "auto", slot);
+      out[slot] = VARIANTS[Math.floor(rng.next() * VARIANTS.length)];
+    }
+  }
+  return out;
+}
+
+// Clean, validated descriptor (unknown values fall back to defaults).
+export function normalizeDescriptor(d = {}) {
+  const def = getArchetype(d.archetype);
+  const selections = {};
+  for (const slot of SLOTS) {
+    const v = d.selections?.[slot];
+    selections[slot] = VARIANTS.includes(v) ? v : "auto";
+  }
+  return {
+    archetype: def.id,
+    seed: typeof d.seed === "number" || typeof d.seed === "string" ? d.seed : "",
+    tier: clamp(Math.round(d.tier || 1), 1, 5),
+    palette: PALETTES[d.palette] ? d.palette : PALETTE_IDS[0],
+    selections,
+  };
+}
+
+function formContext(def, seed, tier) {
+  const rng = makeRng(seed, def.id, "form");
+  const w = snap(rng.float(def.footprint.w[0], def.footprint.w[1]));
+  const d = def.square ? w : snap(rng.float(def.footprint.d[0], def.footprint.d[1]));
+  const t = (tier - 1) / 4;
+  const h = Math.max(
+    def.height[0],
+    snap(lerp(def.height[0], def.height[1], t) + rng.float(-0.8, 0.8))
+  );
+  const r = Math.max(w, d) / 2;
+  return {
+    w, d, h, tier,
+    round: def.round,
+    r,
+    hx: def.round ? r : w / 2,
+    hz: def.round ? r : d / 2,
+  };
+}
+
+const CACHE = new Map();
+const CACHE_MAX = 96;
+
+export function generateBuilding(input) {
+  const descriptor = normalizeDescriptor(input);
+  const key = JSON.stringify(descriptor);
+  const hit = CACHE.get(key);
+  if (hit) return hit;
+
+  const def = getArchetype(descriptor.archetype);
+  const { seed, tier } = descriptor;
+  const ctx = formContext(def, seed, tier);
+  const selections = resolveSelections({ archetype: def.id, seed, selections: descriptor.selections });
+
+  const root = new Part();
+  const body = def.body(ctx, makeRng(seed, def.id, "body"));
+  root.append(body);
+
+  const anchors = def.anchors(ctx, body.meta);
+  const slotCounts = { BODY: body.items.length };
+  for (const slot of SLOTS) {
+    const variant = selections[slot];
+    const rng = makeRng(seed, def.id, slot, variant);
+    const part = SLOT_BUILDERS[slot][variant](ctx, anchors[slot], rng);
+    slotCounts[slot] = part.items.length;
+    root.append(part);
+  }
+
+  // Footprint = what touches the ground; extent = everything.
+  const ground = root.bounds((_, minY) => minY <= 1.0);
+  const all = root.bounds();
+  const span = (b) => ({
+    w: 2 * Math.max(Math.abs(b.min[0]), Math.abs(b.max[0])),
+    d: 2 * Math.max(Math.abs(b.min[2]), Math.abs(b.max[2])),
+  });
+
+  const result = {
+    descriptor,
+    selections,
+    ctx,
+    part: root,
+    bounds: all,
+    footprint: span(ground),
+    extent: span(all),
+    height: all.max[1],
+    triangles: root.triangles(),
+    itemCount: root.items.length,
+    slotCounts,
+  };
+
+  if (CACHE.size >= CACHE_MAX) CACHE.delete(CACHE.keys().next().value);
+  CACHE.set(key, result);
+  return result;
+}
+
+
+================================================================================
+FILE: materials.js
+================================================================================
+// resources/js/city/generator/materials.js   (CLIENT ONLY: imports three)
+//
+// Small shared material set per palette: hull, panel, lightMetal, glass and
+// two emissive materials. Same look as the base44 prototype. Materials are
+// cached per palette so a city of 40 buildings creates 6 materials per
+// palette in use, not 240.
+
+import * as THREE from "three";
+import { getPalette } from "./palettes.js";
+
+function createMaterials(palette, wireframe) {
+  const mats = {
+    hull: new THREE.MeshStandardMaterial({
+      color: new THREE.Color(palette.hull), roughness: 0.48, metalness: 0.62,
+    }),
+    panel: new THREE.MeshStandardMaterial({
+      color: new THREE.Color(palette.panel), roughness: 0.72, metalness: 0.45,
+    }),
+    lightMetal: new THREE.MeshStandardMaterial({
+      color: new THREE.Color(palette.metal), roughness: 0.3, metalness: 0.9,
+    }),
+    glass: new THREE.MeshStandardMaterial({
+      color: new THREE.Color(palette.glass), roughness: 0.08, metalness: 0.25,
+      transparent: true, opacity: 0.32, depthWrite: false,
+      emissive: new THREE.Color(palette.glass), emissiveIntensity: 0.22,
+    }),
+    emissiveA: new THREE.MeshStandardMaterial({
+      color: new THREE.Color("#05070c"), emissive: new THREE.Color(palette.primary),
+      emissiveIntensity: 2.6, roughness: 0.4, metalness: 0.1,
+    }),
+    emissiveB: new THREE.MeshStandardMaterial({
+      color: new THREE.Color("#05070c"), emissive: new THREE.Color(palette.secondary),
+      emissiveIntensity: 2, roughness: 0.4, metalness: 0.1,
+    }),
+  };
+  Object.values(mats).forEach((m) => { m.wireframe = wireframe; });
+  return mats;
+}
+
+const CACHE = new Map();
+
+export function getMaterials(paletteId, wireframe = false) {
+  const key = `${paletteId}|${wireframe ? 1 : 0}`;
+  let set = CACHE.get(key);
+  if (!set) {
+    set = createMaterials(getPalette(paletteId), wireframe);
+    CACHE.set(key, set);
+  }
+  return set;
+}
+
+
+================================================================================
+FILE: palettes.js
+================================================================================
+// resources/js/city/generator/palettes.js
+//
+// Six palettes (same names as the base44 prototype). Plain data, no three.js.
+//   hull / panel / metal : structure
+//   glass                : window tint
+//   primary / secondary  : the two emissive (glow) colours
+
+export const PALETTES = {
+  "cyan-void": {
+    id: "cyan-void", name: "Cyan Void",
+    hull: "#16233a", panel: "#0d1526", metal: "#8fa9c7", glass: "#4fd8ff",
+    primary: "#22e4ff", secondary: "#8a5cff",
+  },
+  "magenta-nebula": {
+    id: "magenta-nebula", name: "Magenta Nebula",
+    hull: "#2a1634", panel: "#170c20", metal: "#b69bc9", glass: "#ff6bd6",
+    primary: "#ff3fc2", secondary: "#6c7bff",
+  },
+  "solar-amber": {
+    id: "solar-amber", name: "Solar Amber",
+    hull: "#33220f", panel: "#1d1308", metal: "#cfb58a", glass: "#ffb347",
+    primary: "#ff9d1c", secondary: "#ff4d2e",
+  },
+  "ice-white": {
+    id: "ice-white", name: "Ice White",
+    hull: "#cfd9e6", panel: "#8fa0b5", metal: "#f2f6fb", glass: "#bfe6ff",
+    primary: "#7fd3ff", secondary: "#b9a8ff",
+  },
+  "toxic-green": {
+    id: "toxic-green", name: "Toxic Green",
+    hull: "#13281c", panel: "#0a1710", metal: "#9ab8a2", glass: "#7dff9a",
+    primary: "#39ff7a", secondary: "#c8ff3d",
+  },
+  "violet-dusk": {
+    id: "violet-dusk", name: "Violet Dusk",
+    hull: "#231a3d", panel: "#140f26", metal: "#b4a8d6", glass: "#a78bff",
+    primary: "#9d6bff", secondary: "#ff6fa8",
+  },
+};
+
+export const PALETTE_IDS = Object.keys(PALETTES);
+
+export function getPalette(id) {
+  return PALETTES[id] || PALETTES[PALETTE_IDS[0]];
+}
+
+
+================================================================================
+FILE: parts.js
+================================================================================
+// resources/js/city/generator/parts.js
+//
+// PURE LOGIC (no three.js, no React). A Part accumulates primitive
+// placements; buildGeometry.js (client only) turns them into ONE merged mesh
+// per material. Being pure means the whole generator can be unit-tested in
+// Node and validated on the server.
+//
+// Conventions (same as the base44 prototype):
+//   - Y is up. `y0` is the BOTTOM of a primitive.
+//   - box() / cyl() snap their position to a 0.5 sub-grid (the "blocky" look).
+//     The exact variants (bar, disc, boxC, taper, sphere, torus) do not.
+//   - Each item = { g: geometry key, mat: material key, m: 16 numbers }
+//     where m is a column-major 4x4 matrix (same layout as THREE.Matrix4).
+//
+// Geometry keys (resolved to shared unit geometries in buildGeometry.js):
+//   ["box"]                 unit cube, centred
+//   ["cyl", seg]            r = 0.5, h = 1, centred
+//   ["taper", seg, ratio]   top radius = ratio * bottom radius
+//   ["sph", seg]            r = 0.5
+//   ["tor", radius, tube]   torus lying in the XY plane (axis = Z)
+
+export const snap = (v) => Math.round(v * 2) / 2;
+export const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
+export const lerp = (a, b, t) => a + (b - a) * t;
+
+function mul3(A, B) {
+  const out = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  for (let i = 0; i < 3; i += 1) {
+    for (let j = 0; j < 3; j += 1) {
+      out[i][j] = A[i][0] * B[0][j] + A[i][1] * B[1][j] + A[i][2] * B[2][j];
+    }
+  }
+  return out;
+}
+
+// T * R * S, Euler order YXZ (R = Ry * Rx * Rz), column-major.
+export function compose(px, py, pz, sx, sy, sz, rx = 0, ry = 0, rz = 0) {
+  const cx = Math.cos(rx), sxn = Math.sin(rx);
+  const cy = Math.cos(ry), syn = Math.sin(ry);
+  const cz = Math.cos(rz), szn = Math.sin(rz);
+  const Rx = [[1, 0, 0], [0, cx, -sxn], [0, sxn, cx]];
+  const Ry = [[cy, 0, syn], [0, 1, 0], [-syn, 0, cy]];
+  const Rz = [[cz, -szn, 0], [szn, cz, 0], [0, 0, 1]];
+  const R = mul3(mul3(Ry, Rx), Rz);
+  return [
+    R[0][0] * sx, R[1][0] * sx, R[2][0] * sx, 0,
+    R[0][1] * sy, R[1][1] * sy, R[2][1] * sy, 0,
+    R[0][2] * sz, R[1][2] * sz, R[2][2] * sz, 0,
+    px, py, pz, 1,
+  ];
+}
+
+// Half-extents of each unit geometry, before the item's matrix.
+function halfExtents(g) {
+  switch (g[0]) {
+    case "taper": {
+      const k = Math.max(1, g[2]) * 0.5;
+      return [k, 0.5, k];
+    }
+    case "tor":
+      return [g[1] + g[2], g[1] + g[2], g[2]];
+    default:
+      return [0.5, 0.5, 0.5];
+  }
+}
+
+function itemTriangles(g) {
+  switch (g[0]) {
+    case "box": return 12;
+    case "cyl":
+    case "taper": return g[1] * 4;
+    case "sph": return g[1] * Math.max(6, Math.round(g[1] * 0.6)) * 2;
+    case "tor": return 6 * 26 * 2;
+    default: return 0;
+  }
+}
+
+export class Part {
+  constructor() {
+    this.items = [];
+    this.meta = null; // archetype bodies put their top dimensions here
+  }
+
+  add(g, mat, m) {
+    this.items.push({ g, mat, m });
+    return this;
+  }
+
+  /* ---- snapped (blocky) primitives ---- */
+
+  // Box, bottom at y0, position snapped to the 0.5 sub-grid.
+  box(mat, w, h, d, x, y0, z, ry = 0) {
+    return this.add(["box"], mat, compose(snap(x), snap(y0) + h / 2, snap(z), w, h, d, 0, ry, 0));
+  }
+
+  // Cylinder of radius r, bottom at y0, position snapped.
+  cyl(mat, r, h, x, y0, z, seg = 14) {
+    return this.add(["cyl", seg], mat, compose(snap(x), snap(y0) + h / 2, snap(z), r * 2, h, r * 2, 0, 0, 0));
+  }
+
+  /* ---- exact primitives ---- */
+
+  // Box centred on (x, y, z), any rotation.
+  boxC(mat, w, h, d, x, y, z, rx = 0, ry = 0, rz = 0) {
+    return this.add(["box"], mat, compose(x, y, z, w, h, d, rx, ry, rz));
+  }
+
+  // Box with its bottom at y0, no snapping.
+  bar(mat, w, h, d, x, y0, z, ry = 0) {
+    return this.add(["box"], mat, compose(x, y0 + h / 2, z, w, h, d, 0, ry, 0));
+  }
+
+  // Cylinder with its bottom at y0, no snapping.
+  disc(mat, r, h, x, y0, z, seg = 14) {
+    return this.add(["cyl", seg], mat, compose(x, y0 + h / 2, z, r * 2, h, r * 2, 0, 0, 0));
+  }
+
+  // Frustum: bottom radius r, top radius r * ratio (ratio > 1 = dish shape).
+  taper(mat, r, ratio, h, x, y0, z, seg = 14) {
+    return this.add(["taper", seg, ratio], mat, compose(x, y0 + h / 2, z, r * 2, h, r * 2, 0, 0, 0));
+  }
+
+  sphere(mat, r, x, y, z, seg = 12) {
+    return this.add(["sph", seg], mat, compose(x, y, z, r * 2, r * 2, r * 2, 0, 0, 0));
+  }
+
+  // Torus centred on (x, y, z). Default rx = PI/2 lays it flat (horizontal ring).
+  torus(mat, radius, tube, x, y, z, rx = Math.PI / 2, ry = 0, rz = 0) {
+    return this.add(["tor", radius, tube], mat, compose(x, y, z, 1, 1, 1, rx, ry, rz));
+  }
+
+  /* ---- composition & measurement ---- */
+
+  // Copy another part's items into this one, optionally translated.
+  append(part, ox = 0, oy = 0, oz = 0) {
+    for (const it of part.items) {
+      const m = it.m.slice();
+      m[12] += ox;
+      m[13] += oy;
+      m[14] += oz;
+      this.items.push({ g: it.g, mat: it.mat, m });
+    }
+    return this;
+  }
+
+  // Axis-aligned bounds of every item (corners of its local box, transformed).
+  // `filter(item, itemMinY)` lets callers measure a subset (e.g. ground level).
+  bounds(filter = null) {
+    const min = [Infinity, Infinity, Infinity];
+    const max = [-Infinity, -Infinity, -Infinity];
+
+    for (const it of this.items) {
+      const [hx, hy, hz] = halfExtents(it.g);
+      const m = it.m;
+      const imin = [Infinity, Infinity, Infinity];
+      const imax = [-Infinity, -Infinity, -Infinity];
+
+      for (const sx of [-hx, hx]) {
+        for (const sy of [-hy, hy]) {
+          for (const sz of [-hz, hz]) {
+            const x = m[0] * sx + m[4] * sy + m[8] * sz + m[12];
+            const y = m[1] * sx + m[5] * sy + m[9] * sz + m[13];
+            const z = m[2] * sx + m[6] * sy + m[10] * sz + m[14];
+            if (x < imin[0]) imin[0] = x; if (x > imax[0]) imax[0] = x;
+            if (y < imin[1]) imin[1] = y; if (y > imax[1]) imax[1] = y;
+            if (z < imin[2]) imin[2] = z; if (z > imax[2]) imax[2] = z;
+          }
+        }
+      }
+
+      if (filter && !filter(it, imin[1])) continue;
+      for (let a = 0; a < 3; a += 1) {
+        if (imin[a] < min[a]) min[a] = imin[a];
+        if (imax[a] > max[a]) max[a] = imax[a];
+      }
+    }
+
+    if (min[0] === Infinity) return { min: [0, 0, 0], max: [0, 0, 0] };
+    return { min, max };
+  }
+
+  triangles() {
+    return this.items.reduce((sum, it) => sum + itemTriangles(it.g), 0);
+  }
+}
+
+
+================================================================================
+FILE: prng.js
+================================================================================
+// resources/js/city/generator/prng.js
+//
+// Deterministic randomness for the building generator. Built on the same
+// seed.js stream as the rest of the procedural kit (no Math.random anywhere).
+//
+//   makeRng(seed, 'habitat', 'WING', 'B')  -> an independent stream that
+//   depends ONLY on those values, so changing one slot never changes how
+//   another slot looks.
+
+import { rngFor } from "../../utils/seed.js";
+
+// FNV-1a, 32-bit
+export function hashString(str) {
+  let h = 2166136261;
+  const s = String(str);
+  for (let i = 0; i < s.length; i += 1) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+// Seeds can be strings ("lightverse-01") or numbers.
+export function seedHash(seed) {
+  if (typeof seed === "number" && Number.isFinite(seed)) return seed >>> 0;
+  return hashString(seed ?? "");
+}
+
+export function makeRng(seed, ...keys) {
+  const next = rngFor(seedHash(seed), ...keys);
+  return {
+    next,
+    float: (min = 0, max = 1) => min + next() * (max - min),
+    int: (min, max) => min + Math.floor(next() * (max - min + 1)),
+    bool: (p = 0.5) => next() < p,
+    pick: (arr) => arr[Math.floor(next() * arr.length)],
+  };
+}
+
+
