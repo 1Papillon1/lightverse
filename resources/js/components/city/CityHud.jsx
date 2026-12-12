@@ -1,16 +1,19 @@
-// resources/js/city/CityHud.jsx
+// resources/js/components/city/CityHud.jsx
 //
 // 2D overlay for Verse Forge (DOM, not canvas). The wrapper is pointer-events:
 // none so clicks fall through to the 3D scene; only the controls are clickable.
+//
+// There is no tier picker: every new building is tier 1. Click a building to
+// upgrade it one tier at a time (Light unlocks tiers, budget limits the city;
+// Light itself is never spent).
 
 import React from "react";
 import { observer } from "mobx-react-lite";
 import { useRootStore } from "@/stores/RootStore";
 import { getArchetypeList, PALETTES, PALETTE_IDS } from "@/city/generator";
-import { LIMITS } from "@/city/layout";
+import { MAX_LOTS } from "@/city/layout";
 
 const ARCHETYPES = getArchetypeList();
-const TIERS = [1, 2, 3, 4, 5];
 
 const FONT = "Orbitron, sans-serif";
 
@@ -42,28 +45,51 @@ const action = (danger) => ({
   cursor: "pointer",
 });
 
+const upgradeButton = (ok) => ({
+  ...action(false),
+  background: ok ? "linear-gradient(90deg, #00ffff, #8f00ff)" : "rgba(255,255,255,0.05)",
+  border: ok ? "none" : "1px solid rgba(255,255,255,0.18)",
+  color: ok ? "#fff" : "rgba(255,255,255,0.45)",
+  boxShadow: ok ? "0 0 10px #00ffff80" : "none",
+  cursor: ok ? "pointer" : "not-allowed",
+});
+
+// What to tell the player about the next upgrade.
+function upgradeLabel(u, free) {
+  if (!u) return "";
+  if (u.reason === "max") return "✓ Highest tier";
+  if (u.ok) return `▲ Upgrade to T${u.to} · ${u.cost} pts`;
+  if (u.reason === "locked") return `🔒 T${u.to} unlocks at ${u.need} Light`;
+  return `T${u.to} needs ${u.cost} pts (${Math.max(0, free)} free)`;
+}
+
 const CityHud = observer(({ onPublishClick, publishError }) => {
   const { cityStore: store } = useRootStore();
-  const { brush, count, capacity, topTier, selectedLot } = store;
+  const { brush, count, used, budget, selectedLot, selectedUpgrade: up } = store;
   const empty = count === 0;
 
   return (
     <div className="forge-build__overlay" style={{ pointerEvents: "none" }}>
-      {/* ---------- left column: capacity + brush ---------- */}
+      {/* ---------- left column: budget + brush ---------- */}
       <div style={{ position: "absolute", top: "10vh", left: "40px", width: "240px", pointerEvents: "none" }}>
-        <h2 style={{ color: "white", fontFamily: FONT, fontSize: "18px", margin: 0 }}>CITY CAPACITY</h2>
+        <h2 style={{ color: "white", fontFamily: FONT, fontSize: "18px", margin: 0 }}>CITY BUDGET</h2>
         <div style={{ width: "200px", height: "4px", background: "rgba(255,255,255,0.1)", marginTop: "8px" }}>
           <div
             style={{
-              width: `${Math.min(100, (count / Math.max(1, capacity)) * 100)}%`,
+              width: `${Math.min(100, (used / Math.max(1, budget)) * 100)}%`,
               height: "100%", background: "#00f2ff", boxShadow: "0 0 10px #00f2ff",
               transition: "width 0.3s ease",
             }}
           />
         </div>
         <p style={{ color: "rgba(255,255,255,0.5)", fontSize: "10px", marginTop: "5px" }}>
-          {count} / {capacity} BUILDINGS
+          {used} / {budget} POINTS · {count} / {MAX_LOTS} LOTS
         </p>
+        {!store.loaded && (
+          <p style={{ color: store.loadFailed ? "#ff0088" : "#66e0ff", fontSize: "10px", margin: "2px 0 0" }}>
+            {store.loadFailed ? "COULD NOT LOAD YOUR CITY - RELOAD" : "LOADING YOUR CITY..."}
+          </p>
+        )}
 
         <div style={{ pointerEvents: "auto" }}>
           <p style={label}>Building</p>
@@ -81,24 +107,6 @@ const CityHud = observer(({ onPublishClick, publishError }) => {
                 {a.name}
               </button>
             ))}
-          </div>
-
-          <p style={label}>Tier</p>
-          <div style={{ display: "flex", gap: "6px" }}>
-            {TIERS.map((t) => {
-              const locked = t > topTier;
-              return (
-                <button
-                  key={t}
-                  disabled={locked}
-                  title={locked ? `Unlocks at ${LIMITS.tierUnlock[t]} Light` : `Tier ${t}`}
-                  style={chip(store.effectiveBrush.tier === t, locked)}
-                  onClick={() => store.setBrush({ tier: t })}
-                >
-                  {locked ? "🔒" : `T${t}`}
-                </button>
-              );
-            })}
           </div>
 
           <p style={label}>Palette</p>
@@ -124,7 +132,7 @@ const CityHud = observer(({ onPublishClick, publishError }) => {
           </div>
 
           <p style={{ ...label, textTransform: "none", letterSpacing: 0, lineHeight: 1.5 }}>
-            Click or tap an empty lot to build. Click a building to select it.
+            Click or tap an empty lot to build a Tier 1 building. Click a building to upgrade it.
           </p>
         </div>
       </div>
@@ -163,27 +171,45 @@ const CityHud = observer(({ onPublishClick, publishError }) => {
         </div>
       )}
 
-      {/* ---------- selected building ---------- */}
-      {selectedLot && (
+      {/* ---------- selected building: upgrade + other choices ---------- */}
+      {selectedLot && up && (
         <div
           style={{
             position: "absolute", bottom: "40px", left: "50%", transform: "translateX(-50%)",
-            display: "flex", gap: "8px", alignItems: "center", pointerEvents: "auto",
+            display: "flex", flexDirection: "column", gap: "8px", alignItems: "center", pointerEvents: "auto",
             padding: "10px 14px", borderRadius: "12px", background: "rgba(10,8,30,0.8)",
             border: "1px solid rgba(255,213,74,0.5)",
           }}
         >
-          <span style={{ color: "#ffd54a", fontFamily: FONT, fontSize: "11px", marginRight: "6px", textTransform: "uppercase" }}>
-            {selectedLot.d.archetype} · T{selectedLot.d.tier}
-          </span>
-          <button style={action(false)} onClick={() => store.rotate()} title="R">⟳ Rotate</button>
-          <button style={action(false)} onClick={() => store.reroll()} title="G">🎲 Reroll</button>
-          <button style={action(true)} onClick={() => store.remove()} title="Delete">✕ Remove</button>
-          <button style={action(false)} onClick={() => store.select(null)} title="Esc">Done</button>
+          <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+            <span style={{ color: "#ffd54a", fontFamily: FONT, fontSize: "11px", marginRight: "6px", textTransform: "uppercase" }}>
+              {selectedLot.d.archetype} · T{selectedLot.d.tier}
+            </span>
+            <button
+              style={upgradeButton(up.ok)}
+              disabled={!up.ok}
+              onClick={() => store.upgrade()}
+            >
+              {upgradeLabel(up, store.free)}
+            </button>
+          </div>
+
+          {up.reason === "locked" && (
+            <span style={{ color: "rgba(255,255,255,0.55)", fontFamily: FONT, fontSize: "10px" }}>
+              ✦ {Math.floor(store.light)} / {up.need} Light · Light is never spent, it unlocks tiers
+            </span>
+          )}
+
+          <div style={{ display: "flex", gap: "8px" }}>
+            <button style={action(false)} onClick={() => store.rotate()} title="R">⟳ Rotate</button>
+            <button style={action(false)} onClick={() => store.reroll()} title="G">🎲 Reroll</button>
+            <button style={action(true)} onClick={() => store.remove()} title="Delete">✕ Remove</button>
+            <button style={action(false)} onClick={() => store.select(null)} title="Esc">Done</button>
+          </div>
         </div>
       )}
 
-      {/* ---------- undo / testing ---------- */}
+      {/* ---------- undo / life / testing ---------- */}
       <div style={{ position: "absolute", bottom: "40px", left: "40px", display: "flex", gap: "8px", pointerEvents: "auto" }}>
         <button
           style={{ ...action(false), opacity: store.canUndo ? 1 : 0.35 }}
@@ -192,6 +218,13 @@ const CityHud = observer(({ onPublishClick, publishError }) => {
           title="Ctrl+Z"
         >
           ↶ Undo
+        </button>
+        <button
+          style={action(false)}
+          onClick={() => store.setLife(!store.lifeEnabled)}
+          title="Animated people and traffic"
+        >
+          Life: {store.lifeEnabled ? "on" : "off"}
         </button>
         {/* TESTING TOOL: remove once the city flow is stable. */}
         <button

@@ -29,7 +29,7 @@ const SpiralGalaxy = ({
   
   // Generate spiral galaxy particles (same as before)
   const { positions, colors, sizes } = useMemo(() => {
-    const particleCount = 5000;
+    const particleCount = 1000;
     const positions = new Float32Array(particleCount * 3);
     const colors = new Float32Array(particleCount * 3);
     const sizes = new Float32Array(particleCount);
@@ -51,7 +51,7 @@ const SpiralGalaxy = ({
       const randomZ = Math.pow(Math.random(), 3) * (Math.random() < 0.5 ? 1 : -1) * 1.4;
 
       // Thickness tapers toward the edges — dense core, wispy arms
-      const thickness = Math.max(0, 1 - radius / size) * 2.5 + 0.4;
+      const thickness = Math.max(0, 2.5 - radius / size) * 2.5 + 0.4;
 
       positions[i3]     = Math.cos(branchAngle + spinAngle) * radius + randomX;
       positions[i3 + 1] = randomY * thickness;

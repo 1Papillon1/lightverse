@@ -349,6 +349,7 @@
 .nav-hamburger__panel {
     position: absolute;
     top: calc(100% + 10px);
+    right: 0;
     width: 240px;
     background: rgba(12, 8, 26, 0.96);
     border: 1px solid rgba(143, 0, 255, 0.4);
@@ -476,3 +477,19 @@
     }
 }
 
+
+// smaller screens hamburger panel - goes to left top corner
+// apply stretch to right side
+@media (max-width: 768px) {
+    .nav-hamburger__panel {
+        
+        left: 0;
+        width: 240px;
+        height: auto;
+        border-radius: 14px;
+        padding-top: 0;
+        padding-bottom: 2rem;
+        
+    }
+
+}

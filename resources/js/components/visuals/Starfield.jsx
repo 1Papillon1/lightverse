@@ -12,7 +12,7 @@ const Starfield = () => {
     canvas.height = window.innerHeight;
 
     const stars = [];
-    const starCount = 150;
+    const starCount = 5;
 
     function createStarsFullScreen() {
       for (let i = 0; i < starCount; i++) {

@@ -1,8 +1,10 @@
-// resources/js/city/CityBuilder.jsx
+// resources/js/components/city/CityBuilder.jsx
 //
 // Lives INSIDE UniverseBackdrop's <Canvas> (as a child), next to Terrain.
 // Replaces VoxelBuilder. Click / tap an empty lot to generate a building, click
-// a building to select it. All state is in cityStore; all rules in @/city/layout.
+// a building to select it (upgrade / reroll / rotate / remove). All state is in
+// cityStore; all rules in @/city/layout. CityLife adds the walking people and
+// traffic.
 //
 //   <UniverseBackdrop><CityBuilder /></UniverseBackdrop>
 //
@@ -14,6 +16,7 @@ import { useThree } from "@react-three/fiber";
 import { useCursor } from "@react-three/drei";
 import { observer } from "mobx-react-lite";
 import BuildingMesh from "@/city/BuildingMesh";
+import CityLife from "@/components/city/CityLife";
 import { useRootStore } from "@/stores/RootStore";
 import {
   CELL,
@@ -234,6 +237,9 @@ const CityBuilder = observer(() => {
       </mesh>
 
       <GridLines />
+
+      {/* Walking people + vehicles. Not interactive, so it never steals clicks. */}
+      <CityLife enabled={store.lifeEnabled} />
 
       {store.lotList.map((lot) => (
         <Lot

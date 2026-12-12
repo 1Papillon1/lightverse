@@ -16,7 +16,7 @@ import { PALETTE_IDS } from "./generator/index.js";
 export const CITY = {
   PLANET_ID: "verse-forge",
   LOT: 18,            // world size of one lot (builder grid units)
-  SCALE: 1.4,         // generator units -> world units (tune to taste)
+  SCALE: 3,         // generator units -> world units (tune to taste)
   I_MIN: -3, I_MAX: 3,  // 7 columns
   K_MIN: 0,  K_MAX: 2,  // 3 rows
   GROUND: 0.6,        // grid-space height of the terrain surface

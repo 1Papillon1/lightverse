@@ -18,7 +18,7 @@ const BuildingMesh = ({
   wireframe = false,
   position = [0, 0, 0],
   rotationY = 0,
-  scale = 1,
+  scale = 1.3,
   ...groupProps
 }) => {
   const key = JSON.stringify(descriptor);
