@@ -11,14 +11,17 @@ use Illuminate\Validation\Rule;
 
 class CityController extends Controller
 {
-    // ── KEEP IN SYNC with resources/js/city/cityGrid.js ─────────────────────
+    // ── KEEP IN SYNC with resources/js/city/layout.js (GRID, COSTS, TIER_UNLOCK, budgetForLight) ──
     private const PLANETS    = ['verse-forge'];
     private const I_MIN      = -3;
     private const I_MAX      = 3;
     private const K_MIN      = 0;
     private const K_MAX      = 2;
     private const COSTS      = [4, 8, 12, 16, 20];          // cost per tier (index = tier - 1)
-    private const ARCHETYPES = ['habitat', 'reactor', 'spire'];
+    // NEW: total Light a player needs for a tier. Light is never spent, it only
+    // unlocks (placeholder numbers - tune together with layout.js).
+    private const TIER_UNLOCK = [1 => 0, 2 => 25, 3 => 60, 4 => 120, 5 => 250];
+    private const ARCHETYPES = ['habitat', 'reactor', 'spire', 'house', 'biodome']; // keep in sync with generator/archetypes.js
     private const PALETTES   = ['cyan-void', 'magenta-nebula', 'solar-amber', 'ice-white', 'toxic-green', 'violet-dusk'];
     private const SLOTS      = ['BASE', 'WING', 'TOWER', 'CROWN', 'ACCENT'];
     private const VARIANTS   = ['auto', 'A', 'B', 'C', 'D'];
@@ -98,13 +101,34 @@ class CityController extends Controller
         // trap a player in a city they can't edit or shrink.
         $existing     = City::where('user_id', $user->id)->where('planet_id', $planetId)->first();
         $existingUsed = $this->usedBudget($existing?->data ?? []);
-        $budget       = $this->budget($user);
+        $total        = $this->totalLight($user);
+        $budget       = $this->budgetFor($total);
+        $maxTier      = $this->maxTier($total);
 
         if ($used > max($budget, $existingUsed)) {
             return response()->json([
                 'message' => 'This city is over your budget.',
                 'limit'   => $budget,
             ], 422);
+        }
+
+        // NEW: tiers are unlocked by total Light. A tier a lot ALREADY had is
+        // grandfathered, so Active Light expiring can never stop a player from
+        // saving (or editing) the city they built.
+        $had = [];
+        foreach ($existing?->data ?? [] as $b) {
+            $had[($b['i'] ?? '?') . '|' . ($b['k'] ?? '?')] = (int) ($b['tier'] ?? 1);
+        }
+        foreach ($clean as $lot) {
+            $allowed = max($maxTier, $had[$lot['i'] . '|' . $lot['k']] ?? 0);
+            if ($lot['tier'] > $allowed) {
+                return response()->json([
+                    'message'  => 'Tier ' . $lot['tier'] . ' unlocks at ' . self::TIER_UNLOCK[$lot['tier']] . ' Light.',
+                    'limit'    => $budget,
+                    'max_tier' => $maxTier,
+                    'unlock'   => self::TIER_UNLOCK,
+                ], 422);
+            }
         }
 
         $city = City::updateOrCreate(
@@ -117,11 +141,15 @@ class CityController extends Controller
 
     private function payload($user, array $data): array
     {
+        $total = $this->totalLight($user);
+
         return [
-            'data'  => $data,
-            'limit' => $this->budget($user),
-            'costs' => self::COSTS,
-            'seed'  => Voxel::seedForUser($user->id),
+            'data'     => $data,
+            'limit'    => $this->budgetFor($total),
+            'costs'    => self::COSTS,
+            'seed'     => Voxel::seedForUser($user->id),
+            'max_tier' => $this->maxTier($total),   // NEW
+            'unlock'   => self::TIER_UNLOCK,        // NEW
         ];
     }
 
@@ -135,12 +163,27 @@ class CityController extends Controller
         return $used;
     }
 
-    private function budget($user): int
+    private function totalLight($user): int|float
     {
         // The ledger is the source of truth (same as VoxelController).
-        $light = $this->light->calculateUser($user)['total'];
+        return $this->light->calculateUser($user)['total'];
+    }
 
+    private function budgetFor(int|float $light): int
+    {
         return $light <= 200 ? 100 : 100 + (int) floor(($light - 200) / 5);
+    }
+
+    private function maxTier(int|float $light): int
+    {
+        $best = 1;
+        foreach (self::TIER_UNLOCK as $tier => $need) {
+            if ($light >= $need) {
+                $best = max($best, $tier);
+            }
+        }
+
+        return $best;
     }
 
     private function assertPlanet(string $planetId): void

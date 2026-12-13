@@ -21,8 +21,9 @@ import { generateBuilding } from "./generator/index.js";
 import { rngFor } from "../utils/seed.js";
 
 export const LIFE = {
-  PEOPLE_BASE: 2,          // people per building = BASE + PER_TIER * tier
+  PEOPLE_BASE: 2,          // people per building = (BASE + PER_TIER * tier) * CROWD[archetype]
   PEOPLE_PER_TIER: 1,
+  CROWD: { house: 0.6, biodome: 1.2 },   // a house has fewer people than a tower; a garden dome more
   VEHICLES_LOW: 1,         // vehicles per building
   VEHICLES_HIGH: 2,        // from HIGH_FROM_TIER up
   HIGH_FROM_TIER: 3,
@@ -32,15 +33,17 @@ export const LIFE = {
   FADE: 0.8,               // seconds to fade in / out
 };
 
-// Capacity of the render buffers: 21 lots * (2 + 5) people, 21 lots * 2 vehicles, with headroom.
+// Capacity of the render buffers: 21 lots * up to 8 people, 21 lots * 2 vehicles, with headroom.
 export const MAX_PEDS = 192;
 export const MAX_VEHICLES = 64;
 
 const lerp = (a, b, t) => a + (b - a) * t;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
-export const pedsFor = (tier) => LIFE.PEOPLE_BASE + LIFE.PEOPLE_PER_TIER * tier;
-export const vehiclesFor = (tier) => (tier >= LIFE.HIGH_FROM_TIER ? LIFE.VEHICLES_HIGH : LIFE.VEHICLES_LOW);
+export const pedsFor = (tier, archetype) =>
+  Math.max(1, Math.round((LIFE.PEOPLE_BASE + LIFE.PEOPLE_PER_TIER * tier) * (LIFE.CROWD[archetype] ?? 1)));
+export const vehiclesFor = (tier, archetype) =>
+  (archetype === "house" || tier < LIFE.HIGH_FROM_TIER ? LIFE.VEHICLES_LOW : LIFE.VEHICLES_HIGH);
 
 /* ------------------------------------------------------------------ */
 /* Street graph                                                        */
@@ -111,6 +114,7 @@ function describeLot(lot) {
     hx: clamp(fw / 2 + 0.5, 0.8, limit),
     hz: clamp(fd / 2 + 0.5, 0.8, limit),
     tier: lot.d.tier,
+    archetype: lot.d.archetype,
     palette: lot.d.palette,
     seed: lot.d.seed >>> 0,
   };
@@ -171,12 +175,12 @@ export function syncLife(life, lots) {
 
   for (const [key, inf] of info) {
     const peds = life.peds.filter((p) => p.lotKey === key && !p.dying);
-    const wantPeds = pedsFor(inf.tier);
+    const wantPeds = pedsFor(inf.tier, inf.archetype);
     for (let n = peds.length; n < wantPeds && life.peds.length < MAX_PEDS; n += 1) spawnPed(life, key, inf);
     peds.slice(wantPeds).forEach((p) => { p.dying = true; });
 
     const vehs = life.vehicles.filter((v) => v.lotKey === key && !v.dying);
-    const wantVehs = vehiclesFor(inf.tier);
+    const wantVehs = vehiclesFor(inf.tier, inf.archetype);
     for (let n = vehs.length; n < wantVehs && life.vehicles.length < MAX_VEHICLES; n += 1) spawnVehicle(life, key, inf);
     vehs.slice(wantVehs).forEach((v) => { v.dying = true; });
   }
