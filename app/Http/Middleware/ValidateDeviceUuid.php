@@ -5,7 +5,7 @@ namespace App\Http\Middleware;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
-use App\Models\AljmasDevice;
+
 
 class ValidateDeviceUuid 
 {
@@ -17,9 +17,6 @@ class ValidateDeviceUuid
             return response()->json(['message' => 'Missing or invalid X-Device-UUID header.'], 401);
         }
  
-        if (!AljmasDevice::where('device_uuid', $uuid)->exists()) {
-            return response()->json(['message' => 'Device not registered.'], 401);
-        }
  
         return $next($request);
     }

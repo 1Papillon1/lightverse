@@ -231,31 +231,3 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->group(function () {
 
 
 
-
-
-// ============================================
-// 📱 DEVICE API ROUTES (for Aljmas mobile app
-// ============================================
-// Aljmaš Discovery App
-Route::prefix('aljmasapphidden')
-    ->withoutMiddleware([
-        HandleInertiaRequests::class,
-        \App\Http\Middleware\HandleAppearance::class,
-        \Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets::class,
-    ])
-    ->group(function () {
-        Route::post('/device/register', [App\Http\Controllers\AljmasDeviceController::class, 'register']);
-
-        Route::middleware('device.uuid')
-            ->withoutMiddleware([
-                HandleInertiaRequests::class,
-                \App\Http\Middleware\HandleAppearance::class,
-                \Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets::class,
-            ])
-            ->group(function () {
-                Route::get('/progress', [App\Http\Controllers\AljmasDeviceController::class, 'progress']);
-                Route::get('/locations', [App\Http\Controllers\AljmasLocationController::class, 'index']);
-                Route::get('/locations/{location}', [App\Http\Controllers\AljmasLocationController::class, 'show']);
-                Route::post('/locations/{location}/unlock', [App\Http\Controllers\AljmasLocationController::class, 'unlock']);
-            });
-    });
