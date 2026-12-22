@@ -135,10 +135,9 @@ const CityHud = observer(({ onPublishClick, publishError }) => {
             Click or tap an empty lot to build a Tier 1 building. Click a building to upgrade it.
           </p>
         </div>
-      </div>
 
-      {/* ---------- publish ---------- */}
-      <div style={{ position: "absolute", top: "10vh", right: "40px", pointerEvents: "auto", textAlign: "right" }}>
+              {/* ---------- publish ---------- */}
+      <div style={{ pointerEvents: "auto", marginTop: "16px" }}>
         <button
           onClick={onPublishClick}
           disabled={empty}
@@ -157,6 +156,10 @@ const CityHud = observer(({ onPublishClick, publishError }) => {
           <p style={{ color: "#ff0088", fontSize: "11px", marginTop: "6px" }}>{publishError}</p>
         )}
       </div>
+
+      </div>
+
+    
 
       {/* ---------- notice ---------- */}
       {store.notice && (
@@ -210,7 +213,7 @@ const CityHud = observer(({ onPublishClick, publishError }) => {
       )}
 
       {/* ---------- undo / life / testing ---------- */}
-      <div style={{ position: "absolute", bottom: "40px", left: "40px", display: "flex", gap: "8px", pointerEvents: "auto" }}>
+      <div style={{ position: "absolute", bottom: "15vh", display: "flex", gap: "8px", pointerEvents: "auto" }}>
         <button
           style={{ ...action(false), opacity: store.canUndo ? 1 : 0.35 }}
           disabled={!store.canUndo}
